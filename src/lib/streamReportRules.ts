@@ -36,7 +36,19 @@ export type ReportEvent = {
   ms: number | null;
 };
 
-export type ReportSession = { id: string; userName: string; device: string; lastSeenAt: number };
+export type ReportSession = {
+  id: string;
+  userName: string;
+  device: string;
+  lastSeenAt: number;
+  /**
+   * What the tab says it is playing now, as an event names it ("Live: ESPN"),
+   * or null. A fresh tab playing something else ended the playback even when
+   * its stop never arrived (2026-12-01: a channel left for another page read
+   * "still playing, 22 m").
+   */
+  playingMedia?: string | null;
+};
 
 export type FeedSample = {
   at: number;
@@ -235,13 +247,19 @@ export function buildPlaybacks(
     }
     if (cur) {
       const open_: Open = cur;
-      const lastSeen = sessions.get(sessionId)?.lastSeenAt ?? list[list.length - 1].at;
+      const session = sessions.get(sessionId);
+      const lastSeen = session?.lastSeenAt ?? list[list.length - 1].at;
       const lastEvent = list[list.length - 1].at;
       const fresh = now - lastSeen < PLAYING_FRESH_MS;
-      const endedAt = fresh ? now : Math.max(lastSeen, lastEvent);
-      let ending: Ending = fresh ? "playing" : "closed";
-      if (!fresh && open_.lastErrorAt != null) ending = "error";
-      else if (!fresh && open_.pictureAt == null) ending = "never-started";
+      // Fresh, but the tab is on something else now: it ended, its stop lost.
+      // When is unknown; its last event is the latest it is known to have run.
+      const movedOn = fresh && session?.playingMedia !== undefined && session.playingMedia !== open_.media;
+      const endedAt = movedOn ? lastEvent : fresh ? now : Math.max(lastSeen, lastEvent);
+      let ending: Ending = movedOn ? "viewer" : fresh ? "playing" : "closed";
+      if (!fresh || movedOn) {
+        if (open_.lastErrorAt != null) ending = "error";
+        else if (open_.pictureAt == null) ending = "never-started";
+      }
       out.push({ p: open_, endedAt, ending });
     }
   }
