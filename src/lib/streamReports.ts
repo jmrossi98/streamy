@@ -55,13 +55,20 @@ export async function getStreamReports(opts: { days: number; liveOnly: boolean; 
   const sessionRows = sessionIds.length
     ? await prisma.viewerSession.findMany({
         where: { id: { in: sessionIds } },
-        select: { id: true, userName: true, userAgent: true, lastSeenAt: true, playing: true },
+        select: { id: true, userName: true, userAgent: true, lastSeenAt: true, playing: true, path: true },
       })
     : [];
   const sessions = new Map<string, ReportSession>(
     sessionRows.map((s) => [
       s.id,
-      { id: s.id, userName: s.userName, device: deviceLabel(s.userAgent), lastSeenAt: s.lastSeenAt.getTime(), playingMedia: playingMedia(s.playing) },
+      {
+        id: s.id,
+        userName: s.userName,
+        device: deviceLabel(s.userAgent),
+        lastSeenAt: s.lastSeenAt.getTime(),
+        playingMedia: playingMedia(s.playing),
+        path: s.path,
+      },
     ])
   );
 

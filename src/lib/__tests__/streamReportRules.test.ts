@@ -89,6 +89,20 @@ describe("streamReports", () => {
     expect(streamReports(events, moved, [], NOW)[0].ending).toBe("playing");
   });
 
+  it("ends a live playback at its last event once its quiet tab had left /live", () => {
+    const later = new Map(sessions);
+    // 8:39 Sharks for 37 s, then the tab sat on an admin page until 9:02.
+    later.set("jake", { ...sessions.get("jake")!, lastSeenAt: T("02:02:00"), playingMedia: null, path: "/admin/security" });
+    const events = [ev("01:39:03", "start", "Live: NHL SAN JOSE SHARKS", null, null, "jake"), ev("01:39:08", "playing", "Live: NHL SAN JOSE SHARKS", 4609, null, "jake")];
+    const [r] = streamReports(events, later, [], T("02:30:00"));
+    expect(r.ending).toBe("viewer");
+    expect(r.endedAt).toBe(T("01:39:08"));
+    // Ana's tab was still on the channel when it closed: that one ran to its last heartbeat.
+    const ana = new Map(sessions);
+    ana.set("ana", { ...sessions.get("ana")!, playingMedia: null, path: "/live/4cd66608cce25f5b0776250517fd1d3e" });
+    expect(streamReports(ANA, ana, [], NOW)[0].endedAt).toBe(T("00:52:55"));
+  });
+
   it("fails a tune that never showed a picture, and keeps a quick flip out of the totals", () => {
     const events = [
       ev("01:00:00", "start", "Live: CW 36", null, null, "jake"),

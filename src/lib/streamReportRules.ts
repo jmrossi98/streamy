@@ -48,6 +48,8 @@ export type ReportSession = {
    * "still playing, 22 m").
    */
   playingMedia?: string | null;
+  /** The page the tab was last on: a live playback's tab that ended up off /live had left it. */
+  path?: string | null;
 };
 
 export type FeedSample = {
@@ -251,9 +253,15 @@ export function buildPlaybacks(
       const lastSeen = session?.lastSeenAt ?? list[list.length - 1].at;
       const lastEvent = list[list.length - 1].at;
       const fresh = now - lastSeen < PLAYING_FRESH_MS;
-      // Fresh, but the tab is on something else now: it ended, its stop lost.
-      // When is unknown; its last event is the latest it is known to have run.
-      const movedOn = fresh && session?.playingMedia !== undefined && session.playingMedia !== open_.media;
+      // The tab is on something else now -- another title, or (for live TV)
+      // a page that isn't a channel or game: it ended, its stop lost. When is
+      // unknown; its last event is the latest it is known to have run.
+      // 2026-12-01: a 37 s Sharks tune read "23 m, tab closed" because that
+      // tab sat on an admin page until it went quiet.
+      const otherTitle = session?.playingMedia != null && session.playingMedia !== open_.media;
+      const leftLive = open_.media.startsWith(LIVE_MEDIA_PREFIX) && session?.path != null && !session.path.startsWith("/live");
+      const movedOn =
+        (fresh && session?.playingMedia !== undefined && session.playingMedia !== open_.media) || (!fresh && (otherTitle || leftLive));
       const endedAt = movedOn ? lastEvent : fresh ? now : Math.max(lastSeen, lastEvent);
       let ending: Ending = movedOn ? "viewer" : fresh ? "playing" : "closed";
       if (!fresh || movedOn) {
