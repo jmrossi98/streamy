@@ -33,13 +33,15 @@ export type StreamReportsView = {
   reports: PlaybackReport[];
   /** False when no feed sample exists yet in the window: the feed side isn't being recorded (or nobody watched live). */
   feedRecorded: boolean;
+  /** When provider recording began (the first LiveFeedSample kept), or null before the first. */
+  feedSince: number | null;
 };
 
 export async function getStreamReports(opts: { days: number; liveOnly: boolean; now?: number }): Promise<StreamReportsView> {
   const now = opts.now ?? Date.now();
   const since = now - Math.max(1, Math.min(14, opts.days)) * DAY_MS;
   const from = new Date(since - LEAD_MS);
-  const [rows, samples] = await Promise.all([
+  const [rows, samples, firstSample] = await Promise.all([
     prisma.playbackEvent.findMany({
       where: { at: { gte: from } },
       orderBy: { at: "asc" },
@@ -47,6 +49,7 @@ export async function getStreamReports(opts: { days: number; liveOnly: boolean; 
       select: { sessionId: true, userName: true, at: true, kind: true, media: true, detail: true, ms: true },
     }),
     prisma.liveFeedSample.findMany({ where: { at: { gte: from } }, orderBy: { at: "asc" } }),
+    prisma.liveFeedSample.findFirst({ orderBy: { at: "asc" }, select: { at: true } }),
   ]);
   const sessionIds = [...new Set(rows.map((r) => r.sessionId))];
   const sessionRows = sessionIds.length
@@ -75,5 +78,6 @@ export async function getStreamReports(opts: { days: number; liveOnly: boolean; 
     summary: summarizeReports(all, since),
     reports: all.filter(isRealPlayback).slice(0, MAX_REPORTS),
     feedRecorded: samples.some((s) => s.at.getTime() >= since),
+    feedSince: firstSample?.at.getTime() ?? null,
   };
 }

@@ -76,12 +76,23 @@ export function StreamReportsPanel() {
       ) : (
         <>
           <Summary data={data} />
+          {scope === "live" && (
+            <p className="text-xs text-white/45">
+              Each Live TV card has a <span className="text-white/70">Provider</span> row: the IPTV line that carried the
+              feed, whether Dispatcharr pulled it as fast as live (1.00x), reconnects to the provider, and the bitrate,
+              sampled every 30 s while someone watches in a Streamy tab
+              {data.feedSince ? `, since ${day(data.feedSince)}` : ". Nothing recorded yet: it starts with the next Live TV stream"}
+              . The bar: <span className="text-emerald-300">green</span> playing, <span className="text-red-300">red</span> a stall,{" "}
+              <span className="text-fuchsia-300">purple</span> an error, <span className="text-amber-200">amber</span> a re-tune, amber underline the provider
+              falling behind or reconnecting.
+            </p>
+          )}
           {data.reports.length === 0 ? (
             <p className="text-sm text-white/40">Nothing played {scope === "live" ? "on Live TV " : ""}in this window.</p>
           ) : (
             <ul className="space-y-3">
               {data.reports.slice(0, limit).map((r) => (
-                <ReportCard key={r.key} r={r} open={openKey === r.key} onToggle={() => setOpenKey(openKey === r.key ? null : r.key)} />
+                <ReportCard key={r.key} r={r} feedSince={data.feedSince} open={openKey === r.key} onToggle={() => setOpenKey(openKey === r.key ? null : r.key)} />
               ))}
             </ul>
           )}
@@ -89,11 +100,6 @@ export function StreamReportsPanel() {
             <Button size="sm" variant="ghost" onClick={() => setLimit(limit + 25)}>
               Show more ({data.reports.length - limit} left)
             </Button>
-          )}
-          {scope === "live" && !data.feedRecorded && data.reports.length > 0 && (
-            <p className="text-xs text-white/35">
-              No feed samples in this window yet: the provider side of each stream is recorded from 2026-12-01 on, while someone watches.
-            </p>
           )}
         </>
       )}
@@ -149,7 +155,7 @@ const ENDING_TEXT: Record<Ending, string> = {
   playing: "still playing",
 };
 
-function ReportCard({ r, open, onToggle }: { r: PlaybackReport; open: boolean; onToggle: () => void }) {
+function ReportCard({ r, feedSince, open, onToggle }: { r: PlaybackReport; feedSince: number | null; open: boolean; onToggle: () => void }) {
   const title = r.channel ?? r.media;
   return (
     <li className={`rounded-lg border p-3 text-sm ${r.grade === "failed" ? "border-red-400/40 bg-red-500/[0.06]" : r.grade === "rough" ? "border-amber-400/30 bg-amber-500/[0.04]" : "border-white/10 bg-white/[0.03]"}`}>
@@ -178,22 +184,7 @@ function ReportCard({ r, open, onToggle }: { r: PlaybackReport; open: boolean; o
         {r.watchedMs > 0 && ` · watched ${dur(r.watchedMs)}`}
         {` · ${ENDING_TEXT[r.ending]}`}
       </p>
-      {r.live && (
-        <p className="mt-0.5 text-xs text-white/50">
-          {r.feed ? (
-            <>
-              Feed: {r.feed.lines.join(" → ") || "line unknown"}
-              {r.feed.minSpeed != null && ` · pull speed ≥ ${r.feed.minSpeed.toFixed(2)}x`}
-              {` · ${r.feed.reconnects} reconnect${r.feed.reconnects === 1 ? "" : "s"}`}
-              {r.feed.avgKbps != null && ` · ${(r.feed.avgKbps / 1000).toFixed(1)} Mbps avg`}
-              {r.feed.notActive > 0 && ` · ${r.feed.notActive} sample${r.feed.notActive === 1 ? "" : "s"} not active`}
-              <span className="text-white/30">{` · ${r.feed.samples} samples`}</span>
-            </>
-          ) : (
-            <span className="text-white/35">Feed: no samples for this stream</span>
-          )}
-        </p>
-      )}
+      {r.live && <ProviderRow r={r} feedSince={feedSince} />}
 
       <Timeline r={r} />
 
@@ -202,6 +193,47 @@ function ReportCard({ r, open, onToggle }: { r: PlaybackReport; open: boolean; o
       </button>
       {open && <Details r={r} />}
     </li>
+  );
+}
+
+/**
+ * The provider's side of a live playback, as Dispatcharr saw it while it
+ * played: its own labelled row, so it reads as a second opinion beside the
+ * player's line above it rather than a footnote.
+ */
+function ProviderRow({ r, feedSince }: { r: PlaybackReport; feedSince: number | null }) {
+  const f = r.feed;
+  const why = !feedSince
+    ? "not recorded yet: provider recording starts with the next Live TV stream"
+    : r.endedAt < feedSince
+      ? `not recorded: this stream was before provider recording began (${day(feedSince)})`
+      : "no samples: watched where Streamy can't sample it (a Jellyfin app, or a tab in the background)";
+  return (
+    <div className="mt-1.5 flex flex-wrap items-baseline gap-x-2 gap-y-0.5 rounded bg-white/[0.04] px-2 py-1 text-xs">
+      <span className="font-semibold text-white/70">Provider</span>
+      {f ? (
+        <>
+          <span className="text-white/80">{f.lines.join(" → ") || "line unknown"}</span>
+          {f.minSpeed != null && (
+            <span className={f.slowSamples > 0 ? "text-amber-300" : "text-white/55"} title="How fast Dispatcharr pulled the feed: 1.00x keeps up with live">
+              {f.slowSamples > 0 ? `fell behind live (down to ${f.minSpeed.toFixed(2)}x)` : `kept up with live (≥ ${f.minSpeed.toFixed(2)}x)`}
+            </span>
+          )}
+          <span className={f.reconnects > 0 ? "text-amber-300" : "text-white/55"}>
+            {f.reconnects} reconnect{f.reconnects === 1 ? "" : "s"}
+          </span>
+          {f.avgKbps != null && (
+            <span className="text-white/55">
+              {(f.avgKbps / 1000).toFixed(1)} Mbps avg{f.minKbps != null && f.minKbps < f.avgKbps * 0.5 ? `, dipped to ${(f.minKbps / 1000).toFixed(1)}` : ""}
+            </span>
+          )}
+          {f.notActive > 0 && <span className="text-amber-300">{f.notActive} sample{f.notActive === 1 ? "" : "s"} not streaming</span>}
+          <span className="text-white/30">{f.samples} samples</span>
+        </>
+      ) : (
+        <span className="text-white/40">{why}</span>
+      )}
+    </div>
   );
 }
 
@@ -251,6 +283,10 @@ function Details({ r }: { r: PlaybackReport }) {
       ))}
     </ul>
   );
+}
+
+function day(at: number): string {
+  return new Date(at).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 }
 
 function time(at: number, seconds = false): string {
