@@ -2,6 +2,7 @@ import { AdminSection } from "@/components/ui";
 import { StreamingLivePanel } from "@/components/StreamingLivePanel";
 import { StreamingHistoryPanel } from "@/components/StreamingHistoryPanel";
 import { ViewerActivityPanel } from "@/components/ViewerActivityPanel";
+import { StreamReportsPanel } from "@/components/StreamReportsPanel";
 import { ExitNodeClientsPanel } from "@/components/ExitNodeClientsPanel";
 import { AdminLiveTvManage } from "@/components/AdminLiveTvManage";
 
@@ -25,6 +26,13 @@ export default function AdminStreamingPage() {
 
       <AdminSection title="Viewers">
         <ViewerActivityPanel />
+      </AdminSection>
+
+      {/* How each playback went, start to finish -- stalls, stoppages, the
+          feed's side -- added 2026-12-01 after Ana's Sharks game had to be
+          pieced together from three logs (streamReportRules.ts). */}
+      <AdminSection title="Stream reports">
+        <StreamReportsPanel />
       </AdminSection>
 
       {/* Devices on the Tailscale exit nodes, their path and throughput over the
