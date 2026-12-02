@@ -1,0 +1,155 @@
+import { describe, expect, it } from "vitest";
+import {
+  buildPlaybacks,
+  isRealPlayback,
+  streamReports,
+  summarizeFeed,
+  summarizeReports,
+  type FeedSample,
+  type ReportEvent,
+  type ReportSession,
+} from "../streamReportRules";
+
+const T = (hms: string) => Date.parse(`2026-12-02T${hms}Z`);
+const ev = (hms: string, kind: string, media: string, ms: number | null = null, detail: string | null = null, sessionId = "ana"): ReportEvent => ({
+  sessionId,
+  userName: sessionId === "ana" ? "Ana" : "jaker",
+  at: T(hms),
+  kind,
+  media,
+  detail,
+  ms,
+});
+
+// Ana, 2026-12-01 evening (UTC next day): Monumental for 14 s, then the
+// Sharks game -- two stalls, then the tab closed without a stop.
+const ANA: ReportEvent[] = [
+  ev("00:45:34", "start", "Live: MONUMENTAL SPORTS NETWORK HD"),
+  ev("00:45:39", "playing", "Live: MONUMENTAL SPORTS NETWORK HD", 5200),
+  ev("00:45:48", "stop", "Live: MONUMENTAL SPORTS NETWORK HD", 14686),
+  ev("00:46:39", "start", "Live: NHL SAN JOSE SHARKS"),
+  ev("00:46:44", "playing", "Live: NHL SAN JOSE SHARKS", 4713),
+  ev("00:49:04", "stall", "Live: NHL SAN JOSE SHARKS", 1102),
+  ev("00:52:29", "stall", "Live: NHL SAN JOSE SHARKS", 5795),
+];
+const sessions = new Map<string, ReportSession>([
+  ["ana", { id: "ana", userName: "Ana", device: "Chrome on Mac", lastSeenAt: T("00:52:55") }],
+  ["jake", { id: "jake", userName: "jaker", device: "Chrome on Windows", lastSeenAt: T("01:43:00") }],
+]);
+const NOW = T("01:43:25");
+
+const feed = (hms: string, over: Partial<FeedSample> = {}): FeedSample => ({
+  at: T(hms),
+  channelName: "NHL SAN JOSE SHARKS",
+  provider: "trex",
+  line: "trex Default",
+  state: "active",
+  speed: 1.0,
+  kbps: 6200,
+  clients: 1,
+  uptimeSeconds: Math.round((T(hms) - T("00:46:40")) / 1000),
+  ...over,
+});
+
+describe("streamReports", () => {
+  it("reads Ana's game: two stalls, then the tab closed 26 s after the second", () => {
+    const [sharks, monumental] = streamReports(ANA, sessions, [], NOW);
+    expect(monumental.channel).toBe("MONUMENTAL SPORTS NETWORK HD");
+    expect(monumental.ending).toBe("viewer");
+    expect(monumental.grade).toBe("smooth");
+
+    expect(sharks.channel).toBe("NHL SAN JOSE SHARKS");
+    expect(sharks.ending).toBe("closed");
+    expect(sharks.endedAt).toBe(T("00:52:55"));
+    expect(sharks.firstPictureMs).toBe(4713);
+    expect(sharks.stalls.map((s) => s.ms)).toEqual([1102, 5795]);
+    expect(sharks.stalls[1].at).toBe(T("00:52:29") - 5795); // when it began, not when it was reported
+    expect(sharks.stallMs).toBe(6897);
+    expect(sharks.endedAfterStallMs).toBe(26_000);
+    expect(sharks.grade).toBe("rough");
+    expect(sharks.problems[0]).toBe("Tab closed 26 s after a stall");
+    expect(sharks.problems[1]).toMatch(/^2 stalls, 6.9 s in all \(longest 5.8 s\) · 1.9% of the time$/);
+  });
+
+  it("says a playback is still going while its tab is fresh", () => {
+    const r = streamReports([ev("01:39:03", "start", "Live: NHL SAN JOSE SHARKS", null, null, "jake"), ev("01:39:08", "playing", "Live: NHL SAN JOSE SHARKS", 4609, null, "jake")], sessions, [], NOW);
+    expect(r[0].ending).toBe("playing");
+    expect(r[0].endedAt).toBe(NOW);
+    expect(r[0].grade).toBe("smooth");
+  });
+
+  it("fails a tune that never showed a picture, and keeps a quick flip out of the totals", () => {
+    const events = [
+      ev("01:00:00", "start", "Live: CW 36", null, null, "jake"),
+      ev("01:00:03", "stop", "Live: CW 36", 3000, "switched before the picture started", "jake"),
+      ev("01:00:04", "start", "Live: FOX 29", null, null, "jake"),
+      ev("01:00:20", "error", "Live: FOX 29", null, "manifest load error", "jake"),
+      ev("01:00:35", "stop", "Live: FOX 29", 31_000, "stopped before the picture started", "jake"),
+    ];
+    const r = streamReports(events, sessions, [], NOW);
+    const fox = r.find((x) => x.channel === "FOX 29")!;
+    const cw = r.find((x) => x.channel === "CW 36")!;
+    expect(fox.ending).toBe("error");
+    expect(fox.grade).toBe("failed");
+    expect(fox.problems[0]).toBe("Stopped on an error: manifest load error");
+    expect(cw.ending).toBe("switched");
+    expect(isRealPlayback(cw)).toBe(false);
+    expect(summarizeReports(r)).toMatchObject({ playbacks: 1, failed: 1 });
+  });
+
+  it("counts a playback begun before the window from its stop's duration", () => {
+    const [r] = buildPlaybacks([ev("00:44:44", "stop", "East of Eden S1E1", 27_610_926)], sessions, NOW);
+    expect(r.p.startKnown).toBe(false);
+    expect(r.p.startedAt).toBe(T("00:44:44") - 27_610_926);
+    expect(r.ending).toBe("viewer"); // a stop with no detail had played
+    expect(r.p.pictureAt).toBe(r.p.startedAt);
+  });
+
+  it("counts only the window's share of a playback that began before it", () => {
+    const r = streamReports([ev("00:44:44", "stop", "East of Eden S1E1", 27_610_926)], sessions, [], NOW);
+    expect(summarizeReports(r, T("00:00:00")).watchedMs).toBe(T("00:44:44") - T("00:00:00"));
+  });
+
+  it("ignores sub-second blips", () => {
+    const [r] = streamReports(
+      [ev("01:00:00", "start", "Frieren S1E29", null, null, "jake"), ev("01:00:02", "playing", "Frieren S1E29", 2000, null, "jake"), ev("01:05:00", "stall", "Frieren S1E29", 400, null, "jake"), ev("01:20:00", "stop", "Frieren S1E29", 1_200_000, null, "jake")],
+      sessions,
+      [],
+      NOW
+    );
+    expect(r.stalls).toEqual([]);
+    expect(r.grade).toBe("smooth");
+  });
+});
+
+describe("the feed side", () => {
+  it("puts the line, speed and bitrate on the playback and marks a reconnect", () => {
+    const samples = [
+      feed("00:47:00"),
+      feed("00:47:30", { speed: 0.82 }),
+      feed("00:48:00", { uptimeSeconds: 3, line: "Line 3" }),
+      feed("00:48:30", { channelName: "CW 36" }), // another channel
+      feed("01:30:00"), // long after
+    ];
+    const [sharks] = streamReports(ANA, sessions, samples, NOW);
+    expect(sharks.feed).toMatchObject({ lines: ["trex · trex Default", "trex · Line 3"], samples: 3, slowSamples: 1, reconnects: 1, minSpeed: 0.82, avgKbps: 6200 });
+    expect(sharks.feedMarks.map((m) => m.kind)).toEqual(["feed-slow", "feed-reconnect"]);
+    expect(sharks.problems).toContain("Feed reconnected to the provider 1×");
+    expect(sharks.problems).toContain("Feed fell behind live (down to 0.82x)");
+  });
+
+  it("is empty without samples", () => {
+    expect(summarizeFeed([])).toEqual({ summary: null, marks: [] });
+  });
+});
+
+describe("summarizeReports", () => {
+  it("totals the real playbacks", () => {
+    const s = summarizeReports(streamReports(ANA, sessions, [], NOW));
+    expect(s.playbacks).toBe(2);
+    expect(s.stallCount).toBe(2);
+    expect(s.gaveUp).toBe(1);
+    expect(s.medianFirstPictureMs).toBe(4713);
+    expect(s.byGrade).toEqual({ smooth: 1, minor: 0, rough: 1, failed: 0 });
+  });
+});

@@ -1206,6 +1206,31 @@ model StreamLoadSample {
   @@index([at])
 }
 
+/// What a live channel's provider feed was doing, every 30 s while anyone
+/// watches live TV: which line carried it, how fast Dispatcharr pulled it, the
+/// bitrate. The feed-side half of the Streaming tab's stream reports
+/// (streamReportRules.ts), so a viewer's stall can be told apart from a feed
+/// that slowed or reconnected. Sampled from the presence heartbeat like
+/// StreamLoadSample; pruned after 14 days, with the playback events.
+model LiveFeedSample {
+  id            Int      @id @default(autoincrement())
+  at            DateTime @default(now())
+  channelName   String
+  /// The provider and line by name, as they were then: lines are renamed and removed.
+  provider      String?
+  line          String?
+  lineId        Int?
+  state         String
+  /// Dispatcharr's pull speed: under 1 means the feed is not keeping up with live.
+  speed         Float?
+  kbps          Int?
+  clients       Int
+  /// Seconds since this connection opened: a drop means it reconnected.
+  uptimeSeconds Int?
+
+  @@index([at])
+}
+
 /// A saved conversation with the admin assistant (Admin -> Chat).
 ///
 /// The whole transcript lives in one JSON column rather than a row per turn:
