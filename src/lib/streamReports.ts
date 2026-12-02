@@ -4,10 +4,23 @@
  * the reading of it is streamReportRules.ts.
  */
 import { prisma } from "./db";
-import { deviceLabel } from "./viewerActivityRules";
+import { deviceLabel, type PlayingNow } from "./viewerActivityRules";
+import { LIVE_MEDIA_PREFIX } from "./liveChannelStateRules";
 import { isRealPlayback, streamReports, summarizeReports, type PlaybackReport, type ReportSession, type ReportSummary } from "./streamReportRules";
 
 const DAY_MS = 24 * 60 * 60_000;
+
+/** The tab's "playing now" as an event would name it (usePlaybackTelemetry playbackMedia), or null. */
+function playingMedia(json: string | null): string | null {
+  if (!json) return null;
+  try {
+    const p = JSON.parse(json) as Partial<PlayingNow>;
+    return p.title ? `${p.kind === "live" ? LIVE_MEDIA_PREFIX : ""}${p.title}` : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Read this much before the window too, so a playback that began just before it is read whole. */
 const LEAD_MS = 6 * 60 * 60_000;
 const MAX_EVENTS = 20_000;
@@ -39,11 +52,14 @@ export async function getStreamReports(opts: { days: number; liveOnly: boolean; 
   const sessionRows = sessionIds.length
     ? await prisma.viewerSession.findMany({
         where: { id: { in: sessionIds } },
-        select: { id: true, userName: true, userAgent: true, lastSeenAt: true },
+        select: { id: true, userName: true, userAgent: true, lastSeenAt: true, playing: true },
       })
     : [];
   const sessions = new Map<string, ReportSession>(
-    sessionRows.map((s) => [s.id, { id: s.id, userName: s.userName, device: deviceLabel(s.userAgent), lastSeenAt: s.lastSeenAt.getTime() }])
+    sessionRows.map((s) => [
+      s.id,
+      { id: s.id, userName: s.userName, device: deviceLabel(s.userAgent), lastSeenAt: s.lastSeenAt.getTime(), playingMedia: playingMedia(s.playing) },
+    ])
   );
 
   const all = streamReports(

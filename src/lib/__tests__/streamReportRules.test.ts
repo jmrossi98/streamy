@@ -78,6 +78,17 @@ describe("streamReports", () => {
     expect(r[0].grade).toBe("smooth");
   });
 
+  it("ends a playback whose stop was lost once the fresh tab is on something else", () => {
+    const moved = new Map(sessions);
+    moved.set("jake", { ...sessions.get("jake")!, playingMedia: "How To with John Wilson S2E1" });
+    const events = [ev("01:39:03", "start", "Live: NHL SAN JOSE SHARKS", null, null, "jake"), ev("01:39:08", "playing", "Live: NHL SAN JOSE SHARKS", 4609, null, "jake")];
+    const [r] = streamReports(events, moved, [], NOW);
+    expect(r.ending).toBe("viewer");
+    expect(r.endedAt).toBe(T("01:39:08"));
+    moved.set("jake", { ...sessions.get("jake")!, playingMedia: "Live: NHL SAN JOSE SHARKS" });
+    expect(streamReports(events, moved, [], NOW)[0].ending).toBe("playing");
+  });
+
   it("fails a tune that never showed a picture, and keeps a quick flip out of the totals", () => {
     const events = [
       ev("01:00:00", "start", "Live: CW 36", null, null, "jake"),
