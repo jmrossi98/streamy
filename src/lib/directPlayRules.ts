@@ -13,6 +13,13 @@
  * transcode is a remux -- the video is copied, not re-encoded -- so going
  * there directly costs Jellyfin next to nothing.
  *
+ * Safari (and every iOS browser) gets no direct play at all since 2026-12-08:
+ * Ale's Safari froze for about half a second, four to seven times every ten
+ * minutes, through every directly played MP4 of Drag Race season 8 (118
+ * freezes on Dec 7), while everything she watched through the HLS remux -- her
+ * MKVs -- played clean. Moving those files' index to the front did not help.
+ * For an H.264/AAC MP4 the HLS path is a remux too.
+ *
  * Pure: the User-Agent is read by the caller.
  */
 
@@ -31,6 +38,12 @@ export function isChromium(ua: string): boolean {
   return !isIos(ua) && /\b(Chrome|Chromium|Edg|OPR)\//.test(ua);
 }
 
+/** Safari on a Mac, or any browser on iOS (all WebKit). */
+export function isSafariOrIos(ua: string): boolean {
+  if (isIos(ua)) return true;
+  return /\bVersion\/[\d.]+.*\bSafari\//.test(ua) && !isChromium(ua) && !/\b(Firefox|FxiOS)\//.test(ua);
+}
+
 /**
  * True when this browser should skip direct play of a file in this container
  * and go straight to the transcode. A missing User-Agent or container keeps
@@ -42,7 +55,10 @@ export function containerBlocksDirectPlay(
   container: string | null | undefined,
   userAgent: string | null | undefined
 ): boolean {
-  if (!container || !userAgent) return false;
+  if (!userAgent) return false;
+  // Every file, whatever the container: see the module comment (2026-12-08).
+  if (isSafariOrIos(userAgent)) return true;
+  if (!container) return false;
   const names = container.toLowerCase().split(",").map((c) => c.trim()).filter(Boolean);
   if (names.length === 0) return false;
   const playable = (c: string) =>

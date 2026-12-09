@@ -118,6 +118,12 @@ export type PlaybackReport = {
   watchedMs: number;
   /** Noticeable stalls only (NOTICEABLE_STALL_MS and up). */
   stalls: PlaybackMark[];
+  /**
+   * Freezes from 0.1 s up to a second: too short for `stalls`, but Ale's Drag
+   * Race season 8 pauses (2026-12-07/08) were exactly these, four to seven
+   * every ten minutes, and nothing counted them.
+   */
+  blips: number;
   stallMs: number;
   longestStallMs: number;
   /** Share of the watched time spent stalled, 0-100. */
@@ -158,6 +164,7 @@ type Open = {
   pictureAt: number | null;
   firstPictureMs: number | null;
   stalls: PlaybackMark[];
+  blips: number;
   errors: PlaybackMark[];
   retries: PlaybackMark[];
   lastErrorAt: number | null;
@@ -174,6 +181,7 @@ function open(e: ReportEvent, startKnown: boolean): Open {
     pictureAt: null,
     firstPictureMs: null,
     stalls: [],
+    blips: 0,
     errors: [],
     retries: [],
     lastErrorAt: null,
@@ -190,6 +198,7 @@ function apply(p: Open, e: ReportEvent): void {
   } else if (e.kind === "stall") {
     const ms = e.ms ?? 0;
     if (ms >= NOTICEABLE_STALL_MS) p.stalls.push({ at: e.at - ms, kind: "stall", ms, detail: e.detail });
+    else if (ms >= MIN_BLIP_MS) p.blips++;
     if (p.pictureAt == null) p.pictureAt = Math.max(p.startedAt, e.at - ms); // it had played to be able to stall
   } else if (e.kind === "error") {
     p.errors.push({ at: e.at, kind: "error", ms: null, detail: e.detail });
@@ -346,11 +355,11 @@ const secs = (ms: number) => (ms < 10_000 ? `${(ms / 1000).toFixed(1)} s` : `${M
 /** One minute of proxy request counts (StreamRequestSample). */
 export type RequestSample = { at: number; userName: string; kind: string; requests: number; cancelled: number };
 
-/** Abandoned requests that make a playback rough, whatever the player said. Ale's Drag Race S8 episodes ran 450-2,500. */
-export const ROUGH_CANCELLED = 200;
-/** And enough to be worth a mention: this many, and this share of all requests. */
-export const NOTABLE_CANCELLED = 30;
-export const NOTABLE_CANCELLED_SHARE = 0.1;
+/** A freeze shorter than this is noise (the player's own 0-30 ms waits). */
+export const MIN_BLIP_MS = 100;
+/** Short freezes per ten minutes watched worth a mention, and that make a playback rough. Ale's Drag Race S8 ran 3.6-7.3. */
+export const NOTABLE_BLIPS_PER_10_MIN = 1;
+export const ROUGH_BLIPS_PER_10_MIN = 3;
 
 /** The proxy kind a playback's requests are counted under. */
 function requestKindMatches(media: string, kind: string): boolean {
@@ -426,12 +435,15 @@ export function gradePlayback(r: Omit<PlaybackReport, "grade" | "problems">): { 
     worse("minor");
     problems.push(`Slow start: ${secs(r.firstPictureMs)} to the first picture`);
   }
-  if (r.requests && r.requests.cancelled >= NOTABLE_CANCELLED && r.requests.cancelled >= r.requests.total * NOTABLE_CANCELLED_SHARE) {
-    worse(r.requests.cancelled >= ROUGH_CANCELLED ? "rough" : "minor");
-    problems.push(
-      `Browser abandoned ${r.requests.cancelled.toLocaleString("en-US")} of ${r.requests.total.toLocaleString("en-US")} stream requests` +
-        (r.stalls.length === 0 ? " (pauses the player didn't report as stalls)" : "")
-    );
+  // Abandoned requests are shown, not graded: Safari cancels dozens a minute
+  // even on a file that plays fine (2026-12-08, after the Drag Race fix).
+  const tenMinutes = r.watchedMs / 600_000;
+  if (r.blips > 0 && tenMinutes > 0) {
+    const rate = r.blips / tenMinutes;
+    if (rate >= NOTABLE_BLIPS_PER_10_MIN) {
+      worse(rate >= ROUGH_BLIPS_PER_10_MIN ? "rough" : "minor");
+      problems.push(`${r.blips} short freeze${r.blips === 1 ? "" : "s"} under a second (${rate.toFixed(1)} every 10 min)`);
+    }
   }
   if (r.feed) {
     if (r.feed.reconnects > 0) {
@@ -483,6 +495,7 @@ export function streamReports(
         ending,
         watchedMs,
         stalls: p.stalls,
+        blips: p.blips,
         stallMs,
         longestStallMs: p.stalls.reduce((n, s) => Math.max(n, s.ms ?? 0), 0),
         rebufferPct: watchedMs > 0 ? Math.min(100, (stallMs / watchedMs) * 100) : 0,
