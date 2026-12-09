@@ -1231,6 +1231,27 @@ model LiveFeedSample {
   @@index([at])
 }
 
+/// Stream requests through Streamy's proxy, per minute, viewer and title:
+/// how many, and how many the browser abandoned before the end. The tell for
+/// trouble the player never reports as a stall -- on 2026-12-08 Ale's Safari
+/// abandoned 450-2,500 requests per Drag Race episode (MP4s with their index
+/// at the end) while her playback events stayed clean. streamRequestStats.ts;
+/// read by the stream reports. Pruned after 14 days.
+model StreamRequestSample {
+  id        Int      @id @default(autoincrement())
+  /// The minute, rounded down.
+  at        DateTime
+  userName  String
+  /// live | movie | episode | recording (streamMeter's kind).
+  kind      String
+  /// Jellyfin item id or channel id.
+  ref       String
+  requests  Int
+  cancelled Int
+
+  @@index([at])
+}
+
 /// A saved conversation with the admin assistant (Admin -> Chat).
 ///
 /// The whole transcript lives in one JSON column rather than a row per turn:

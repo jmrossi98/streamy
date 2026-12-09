@@ -51,6 +51,10 @@ export async function getStreamReports(opts: { days: number; liveOnly: boolean; 
     prisma.liveFeedSample.findMany({ where: { at: { gte: from } }, orderBy: { at: "asc" } }),
     prisma.liveFeedSample.findFirst({ orderBy: { at: "asc" }, select: { at: true } }),
   ]);
+  const requestRows = await prisma.streamRequestSample.findMany({
+    where: { at: { gte: from } },
+    select: { at: true, userName: true, kind: true, requests: true, cancelled: true },
+  });
   const sessionIds = [...new Set(rows.map((r) => r.sessionId))];
   const sessionRows = sessionIds.length
     ? await prisma.viewerSession.findMany({
@@ -76,7 +80,8 @@ export async function getStreamReports(opts: { days: number; liveOnly: boolean; 
     rows.map((r) => ({ ...r, at: r.at.getTime() })),
     sessions,
     samples.map((s) => ({ ...s, at: s.at.getTime() })),
-    now
+    now,
+    requestRows.map((r) => ({ ...r, at: r.at.getTime() }))
   ).filter((r) => r.endedAt >= since && (!opts.liveOnly || r.live));
 
   return {

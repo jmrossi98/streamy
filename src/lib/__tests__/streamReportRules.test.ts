@@ -178,3 +178,32 @@ describe("summarizeReports", () => {
     expect(s.byGrade).toEqual({ smooth: 1, minor: 0, rough: 1, failed: 0 });
   });
 });
+
+describe("abandoned stream requests", () => {
+  // Ale, Drag Race S8E2 on 2026-12-07: playback events clean, 2,561 requests abandoned.
+  const drag = [
+    ev("17:55:00", "start", "RuPaul's Drag Race S8E2"),
+    ev("17:55:03", "playing", "RuPaul's Drag Race S8E2", 3000),
+    ev("19:52:00", "stop", "RuPaul's Drag Race S8E2", 7_020_000),
+  ];
+  const minute = (hms: string, kind: string, requests: number, cancelled: number, userName = "Ana") => ({ at: T(hms), userName, kind, requests, cancelled });
+
+  it("makes a playback rough on the requests alone, and says the player missed it", () => {
+    const samples = [minute("17:55:00", "episode", 900, 880), minute("18:30:00", "episode", 2000, 1681), minute("18:31:00", "live", 50, 49), minute("18:32:00", "episode", 99, 99, "jaker")];
+    const [r] = streamReports(drag, sessions, [], NOW, samples);
+    expect(r.requests).toEqual({ total: 2900, cancelled: 2561 });
+    expect(r.stalls).toEqual([]);
+    expect(r.grade).toBe("rough");
+    expect(r.problems[0]).toBe("Browser abandoned 2,561 of 2,900 stream requests (pauses the player didn't report as stalls)");
+  });
+
+  it("leaves the ordinary few cancels of HLS seeking alone", () => {
+    const [r] = streamReports(drag, sessions, [], NOW, [minute("18:00:00", "episode", 700, 12)]);
+    expect(r.grade).toBe("smooth");
+    expect(r.requests).toEqual({ total: 700, cancelled: 12 });
+  });
+
+  it("is null before any counts exist", () => {
+    expect(streamReports(drag, sessions, [], NOW)[0].requests).toBeNull();
+  });
+});

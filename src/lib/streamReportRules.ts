@@ -129,6 +129,12 @@ export type PlaybackReport = {
   feed: FeedSummary | null;
   /** Feed-side moments worth a mark on the timeline. */
   feedMarks: PlaybackMark[];
+  /**
+   * Stream requests Streamy's proxy served this viewer for this kind of
+   * title while it played, and how many the browser abandoned; null before
+   * counting began (StreamRequestSample).
+   */
+  requests: { total: number; cancelled: number } | null;
   grade: Grade;
   /** Plain sentences, worst first; empty for a smooth playback. */
   problems: string[];
@@ -337,6 +343,43 @@ function worstStallBurst(stalls: PlaybackMark[]): number {
 
 const secs = (ms: number) => (ms < 10_000 ? `${(ms / 1000).toFixed(1)} s` : `${Math.round(ms / 1000)} s`);
 
+/** One minute of proxy request counts (StreamRequestSample). */
+export type RequestSample = { at: number; userName: string; kind: string; requests: number; cancelled: number };
+
+/** Abandoned requests that make a playback rough, whatever the player said. Ale's Drag Race S8 episodes ran 450-2,500. */
+export const ROUGH_CANCELLED = 200;
+/** And enough to be worth a mention: this many, and this share of all requests. */
+export const NOTABLE_CANCELLED = 30;
+export const NOTABLE_CANCELLED_SHARE = 0.1;
+
+/** The proxy kind a playback's requests are counted under. */
+function requestKindMatches(media: string, kind: string): boolean {
+  if (media.startsWith(LIVE_MEDIA_PREFIX)) return kind === "live";
+  if (/ S\d+E\d+$/.test(media)) return kind === "episode";
+  return kind === "movie" || kind === "recording";
+}
+
+/** The request counts that fall within one playback: same viewer, same kind, minutes it overlapped. */
+export function requestsFor(
+  userName: string,
+  media: string,
+  startedAt: number,
+  endedAt: number,
+  samples: RequestSample[]
+): { total: number; cancelled: number } | null {
+  const from = Math.floor(startedAt / 60_000) * 60_000;
+  let total = 0;
+  let cancelled = 0;
+  let seen = false;
+  for (const s of samples) {
+    if (s.userName !== userName || s.at < from || s.at > endedAt || !requestKindMatches(media, s.kind)) continue;
+    seen = true;
+    total += s.requests;
+    cancelled += s.cancelled;
+  }
+  return seen ? { total, cancelled } : null;
+}
+
 export function gradePlayback(r: Omit<PlaybackReport, "grade" | "problems">): { grade: Grade; problems: string[] } {
   const problems: string[] = [];
   let grade: Grade = "smooth";
@@ -383,6 +426,13 @@ export function gradePlayback(r: Omit<PlaybackReport, "grade" | "problems">): { 
     worse("minor");
     problems.push(`Slow start: ${secs(r.firstPictureMs)} to the first picture`);
   }
+  if (r.requests && r.requests.cancelled >= NOTABLE_CANCELLED && r.requests.cancelled >= r.requests.total * NOTABLE_CANCELLED_SHARE) {
+    worse(r.requests.cancelled >= ROUGH_CANCELLED ? "rough" : "minor");
+    problems.push(
+      `Browser abandoned ${r.requests.cancelled.toLocaleString("en-US")} of ${r.requests.total.toLocaleString("en-US")} stream requests` +
+        (r.stalls.length === 0 ? " (pauses the player didn't report as stalls)" : "")
+    );
+  }
   if (r.feed) {
     if (r.feed.reconnects > 0) {
       worse("minor");
@@ -401,7 +451,8 @@ export function streamReports(
   events: ReportEvent[],
   sessions: Map<string, ReportSession>,
   samples: FeedSample[],
-  now: number
+  now: number,
+  requestSamples: RequestSample[] = []
 ): PlaybackReport[] {
   return buildPlaybacks(events, sessions, now)
     .map(({ p, endedAt, ending }) => {
@@ -440,6 +491,7 @@ export function streamReports(
         endedAfterStallMs,
         feed,
         feedMarks,
+        requests: requestsFor(sessions.get(p.sessionId)?.userName ?? p.userName, p.media, p.startedAt, endedAt, requestSamples),
       };
       return { ...base, ...gradePlayback(base) };
     })
