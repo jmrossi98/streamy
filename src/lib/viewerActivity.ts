@@ -3,6 +3,7 @@ import { locateMany } from "./geoip";
 import { isDispatcharrConfigured, listIptvAccounts, liveConnections, type LiveConnection } from "./dispatcharr";
 import { maybeSampleStreamLoad } from "./streamLoadHistory";
 import { maybeSampleLiveFeeds } from "./liveFeedSamples";
+import { maybeFlushStreamRequests } from "./streamRequestSamples";
 import { getJellyfinPlayingSessions } from "./jellyfinSessions";
 import { buildOnNow, onNowAlerts, type OnNowEntry } from "./onNowRules";
 import { streamMeter } from "./streamMeter";
@@ -65,6 +66,8 @@ export async function recordPresence(
   void maybeSampleStreamLoad(now.getTime()).catch((err) => console.error("[presence] load sample failed:", err));
   // And the live feeds' side, for the stream reports (liveFeedSamples.ts).
   void maybeSampleLiveFeeds(p.playing?.kind === "live", now.getTime()).catch((err) => console.error("[presence] feed sample failed:", err));
+  // And the proxy's request counts (streamRequestSamples.ts).
+  void maybeFlushStreamRequests(now.getTime()).catch((err) => console.error("[presence] request counts failed:", err));
   if (now.getTime() - lastPrune > 60 * 60_000) {
     lastPrune = now.getTime();
     const cutoff = new Date(now.getTime() - KEEP_DAYS * 24 * 60 * 60_000);

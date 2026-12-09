@@ -13,6 +13,7 @@ import { trickplayVersion } from "./trickplayRules";
 import { cleanSubtitleText } from "./subtitleTextRules";
 import { windowLivePlaylist, withoutClosedCaptions } from "./hlsPlaylistRules";
 import { streamMeter, type MeterTag } from "./streamMeter";
+import { trackStreamRequest } from "./streamRequestStats";
 import { touchPlaybackSession } from "./playbackKeepalive";
 import { playSessionOf } from "./playbackKeepaliveRules";
 
@@ -113,7 +114,8 @@ export async function proxyJellyfinStream(
   // Some clients refuse to seek unless the server advertises range support.
   if (!headers.has("accept-ranges")) headers.set("accept-ranges", "bytes");
 
-  const body = opts.meter ? streamMeter.wrap(upstream.body, opts.meter) : upstream.body;
+  // Bytes for the meter; finished-or-abandoned for the stream reports (streamRequestStats.ts).
+  const body = trackStreamRequest(opts.meter ? streamMeter.wrap(upstream.body, opts.meter) : upstream.body, opts.meter);
   return new Response(body, { status: upstream.status, headers });
 }
 
@@ -225,7 +227,7 @@ export async function proxyJellyfinHlsResource(
 
   if (!isPlaylist) {
     got.done();
-    const body = meter ? streamMeter.wrap(upstream.body, meter) : upstream.body;
+    const body = trackStreamRequest(meter ? streamMeter.wrap(upstream.body, meter) : upstream.body, meter);
     return new Response(body, { status: upstream.status, headers });
   }
 

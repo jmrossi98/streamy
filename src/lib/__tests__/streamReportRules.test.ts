@@ -178,3 +178,37 @@ describe("summarizeReports", () => {
     expect(s.byGrade).toEqual({ smooth: 1, minor: 0, rough: 1, failed: 0 });
   });
 });
+
+describe("short freezes and abandoned requests", () => {
+  // Ale, Drag Race S8E8 on 2026-12-08: 44 freezes of ~0.5 s in an hour, no stall of a second.
+  const drag = (blips: number[]) => [
+    ev("17:55:00", "start", "RuPaul's Drag Race S8E8"),
+    ev("17:55:03", "playing", "RuPaul's Drag Race S8E8", 3000),
+    ...blips.map((ms, i) => ev(`18:${String(10 + i).padStart(2, "0")}:00`, "stall", "RuPaul's Drag Race S8E8", ms)),
+    ev("18:55:03", "stop", "RuPaul's Drag Race S8E8", 3_603_000),
+  ];
+  const minute = (hms: string, kind: string, requests: number, cancelled: number, userName = "Ana") => ({ at: T(hms), userName, kind, requests, cancelled });
+
+  it("counts freezes under a second and grades them by how often they come", () => {
+    const [r] = streamReports(drag(Array(44).fill(520)), sessions, [], NOW);
+    expect(r.stalls).toEqual([]);
+    expect(r.blips).toBe(44);
+    expect(r.grade).toBe("rough");
+    expect(r.problems[0]).toBe("44 short freezes under a second (7.3 every 10 min)");
+  });
+
+  it("ignores the player's own few-millisecond waits and a rare freeze", () => {
+    expect(streamReports(drag([0, 2, 28, 19]), sessions, [], NOW)[0].blips).toBe(0);
+    const [rare] = streamReports(drag([500, 480]), sessions, [], NOW);
+    expect(rare.blips).toBe(2);
+    expect(rare.grade).toBe("smooth");
+  });
+
+  it("shows abandoned requests without grading on them -- Safari abandons plenty on a fine file", () => {
+    const samples = [minute("17:55:00", "episode", 900, 880), minute("18:30:00", "episode", 2000, 1681), minute("18:31:00", "live", 50, 49), minute("18:32:00", "episode", 99, 99, "jaker")];
+    const [r] = streamReports(drag([]), sessions, [], NOW, samples);
+    expect(r.requests).toEqual({ total: 2900, cancelled: 2561 });
+    expect(r.grade).toBe("smooth");
+    expect(streamReports(drag([]), sessions, [], NOW)[0].requests).toBeNull();
+  });
+});

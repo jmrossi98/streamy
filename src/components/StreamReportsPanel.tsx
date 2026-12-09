@@ -182,6 +182,12 @@ function ReportCard({ r, feedSince, open, onToggle }: { r: PlaybackReport; feedS
       <p className="mt-2 text-xs text-white/50">
         {r.firstPictureMs != null ? `First picture in ${secs(r.firstPictureMs)}` : r.pictureAt ? "Playing when the window began" : "No picture"}
         {r.watchedMs > 0 && ` · watched ${dur(r.watchedMs)}`}
+        {r.blips > 0 && ` · ${r.blips} short freeze${r.blips === 1 ? "" : "s"} (<1 s)`}
+        {r.requests && (
+          <span title="Media requests Streamy's server streamed for this, and how many the browser abandoned before the end. Safari abandons many even when playback is fine.">
+            {` · ${r.requests.total.toLocaleString()} request${r.requests.total === 1 ? "" : "s"}, ${r.requests.cancelled.toLocaleString()} abandoned`}
+          </span>
+        )}
         {` · ${ENDING_TEXT[r.ending]}`}
       </p>
       {r.live && <ProviderRow r={r} feedSince={feedSince} />}

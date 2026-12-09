@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { containerBlocksDirectPlay, isChromium } from "../directPlayRules";
+import { containerBlocksDirectPlay, isChromium, isSafariOrIos } from "../directPlayRules";
 
 // The real User-Agents from 2026-10-15's access log, plus the usual suspects.
 const SAFARI_MAC =
@@ -28,9 +28,19 @@ describe("containerBlocksDirectPlay", () => {
     expect(isChromium(CHROME_IOS)).toBe(false);
   });
 
-  it("lets everyone direct-play MP4, including Jellyfin's comma-list form", () => {
-    expect(containerBlocksDirectPlay("mp4", SAFARI_MAC)).toBe(false);
-    expect(containerBlocksDirectPlay("mov,mp4,m4a,3gp,3g2,mj2", SAFARI_MAC)).toBe(false);
+  it("lets Chromium and Firefox direct-play MP4, including Jellyfin's comma-list form", () => {
+    expect(containerBlocksDirectPlay("mp4", CHROME_WIN)).toBe(false);
+    expect(containerBlocksDirectPlay("mov,mp4,m4a,3gp,3g2,mj2", FIREFOX)).toBe(false);
+  });
+
+  it("sends Safari and iOS to HLS even for MP4 (2026-12-08: Drag Race S8 froze every few minutes)", () => {
+    expect(containerBlocksDirectPlay("mp4", SAFARI_MAC)).toBe(true);
+    expect(containerBlocksDirectPlay("mov,mp4,m4a,3gp,3g2,mj2", SAFARI_MAC)).toBe(true);
+    expect(containerBlocksDirectPlay("mp4", CHROME_IOS)).toBe(true);
+    expect(containerBlocksDirectPlay(null, SAFARI_MAC)).toBe(true);
+    expect(isSafariOrIos(CHROME_WIN)).toBe(false);
+    expect(isSafariOrIos(EDGE)).toBe(false);
+    expect(isSafariOrIos(FIREFOX)).toBe(false);
   });
 
   it("transcodes AVI even for Chromium", () => {
@@ -38,8 +48,8 @@ describe("containerBlocksDirectPlay", () => {
   });
 
   it("keeps the old behaviour when it does not know", () => {
-    expect(containerBlocksDirectPlay(null, SAFARI_MAC)).toBe(false);
+    expect(containerBlocksDirectPlay(null, CHROME_WIN)).toBe(false);
     expect(containerBlocksDirectPlay("mkv", null)).toBe(false);
-    expect(containerBlocksDirectPlay("", SAFARI_MAC)).toBe(false);
+    expect(containerBlocksDirectPlay("", FIREFOX)).toBe(false);
   });
 });

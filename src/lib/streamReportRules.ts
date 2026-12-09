@@ -118,6 +118,12 @@ export type PlaybackReport = {
   watchedMs: number;
   /** Noticeable stalls only (NOTICEABLE_STALL_MS and up). */
   stalls: PlaybackMark[];
+  /**
+   * Freezes from 0.1 s up to a second: too short for `stalls`, but Ale's Drag
+   * Race season 8 pauses (2026-12-07/08) were exactly these, four to seven
+   * every ten minutes, and nothing counted them.
+   */
+  blips: number;
   stallMs: number;
   longestStallMs: number;
   /** Share of the watched time spent stalled, 0-100. */
@@ -129,6 +135,12 @@ export type PlaybackReport = {
   feed: FeedSummary | null;
   /** Feed-side moments worth a mark on the timeline. */
   feedMarks: PlaybackMark[];
+  /**
+   * Stream requests Streamy's proxy served this viewer for this kind of
+   * title while it played, and how many the browser abandoned; null before
+   * counting began (StreamRequestSample).
+   */
+  requests: { total: number; cancelled: number } | null;
   grade: Grade;
   /** Plain sentences, worst first; empty for a smooth playback. */
   problems: string[];
@@ -152,6 +164,7 @@ type Open = {
   pictureAt: number | null;
   firstPictureMs: number | null;
   stalls: PlaybackMark[];
+  blips: number;
   errors: PlaybackMark[];
   retries: PlaybackMark[];
   lastErrorAt: number | null;
@@ -168,6 +181,7 @@ function open(e: ReportEvent, startKnown: boolean): Open {
     pictureAt: null,
     firstPictureMs: null,
     stalls: [],
+    blips: 0,
     errors: [],
     retries: [],
     lastErrorAt: null,
@@ -184,6 +198,7 @@ function apply(p: Open, e: ReportEvent): void {
   } else if (e.kind === "stall") {
     const ms = e.ms ?? 0;
     if (ms >= NOTICEABLE_STALL_MS) p.stalls.push({ at: e.at - ms, kind: "stall", ms, detail: e.detail });
+    else if (ms >= MIN_BLIP_MS) p.blips++;
     if (p.pictureAt == null) p.pictureAt = Math.max(p.startedAt, e.at - ms); // it had played to be able to stall
   } else if (e.kind === "error") {
     p.errors.push({ at: e.at, kind: "error", ms: null, detail: e.detail });
@@ -337,6 +352,43 @@ function worstStallBurst(stalls: PlaybackMark[]): number {
 
 const secs = (ms: number) => (ms < 10_000 ? `${(ms / 1000).toFixed(1)} s` : `${Math.round(ms / 1000)} s`);
 
+/** One minute of proxy request counts (StreamRequestSample). */
+export type RequestSample = { at: number; userName: string; kind: string; requests: number; cancelled: number };
+
+/** A freeze shorter than this is noise (the player's own 0-30 ms waits). */
+export const MIN_BLIP_MS = 100;
+/** Short freezes per ten minutes watched worth a mention, and that make a playback rough. Ale's Drag Race S8 ran 3.6-7.3. */
+export const NOTABLE_BLIPS_PER_10_MIN = 1;
+export const ROUGH_BLIPS_PER_10_MIN = 3;
+
+/** The proxy kind a playback's requests are counted under. */
+function requestKindMatches(media: string, kind: string): boolean {
+  if (media.startsWith(LIVE_MEDIA_PREFIX)) return kind === "live";
+  if (/ S\d+E\d+$/.test(media)) return kind === "episode";
+  return kind === "movie" || kind === "recording";
+}
+
+/** The request counts that fall within one playback: same viewer, same kind, minutes it overlapped. */
+export function requestsFor(
+  userName: string,
+  media: string,
+  startedAt: number,
+  endedAt: number,
+  samples: RequestSample[]
+): { total: number; cancelled: number } | null {
+  const from = Math.floor(startedAt / 60_000) * 60_000;
+  let total = 0;
+  let cancelled = 0;
+  let seen = false;
+  for (const s of samples) {
+    if (s.userName !== userName || s.at < from || s.at > endedAt || !requestKindMatches(media, s.kind)) continue;
+    seen = true;
+    total += s.requests;
+    cancelled += s.cancelled;
+  }
+  return seen ? { total, cancelled } : null;
+}
+
 export function gradePlayback(r: Omit<PlaybackReport, "grade" | "problems">): { grade: Grade; problems: string[] } {
   const problems: string[] = [];
   let grade: Grade = "smooth";
@@ -383,6 +435,16 @@ export function gradePlayback(r: Omit<PlaybackReport, "grade" | "problems">): { 
     worse("minor");
     problems.push(`Slow start: ${secs(r.firstPictureMs)} to the first picture`);
   }
+  // Abandoned requests are shown, not graded: Safari cancels dozens a minute
+  // even on a file that plays fine (2026-12-08, after the Drag Race fix).
+  const tenMinutes = r.watchedMs / 600_000;
+  if (r.blips > 0 && tenMinutes > 0) {
+    const rate = r.blips / tenMinutes;
+    if (rate >= NOTABLE_BLIPS_PER_10_MIN) {
+      worse(rate >= ROUGH_BLIPS_PER_10_MIN ? "rough" : "minor");
+      problems.push(`${r.blips} short freeze${r.blips === 1 ? "" : "s"} under a second (${rate.toFixed(1)} every 10 min)`);
+    }
+  }
   if (r.feed) {
     if (r.feed.reconnects > 0) {
       worse("minor");
@@ -401,7 +463,8 @@ export function streamReports(
   events: ReportEvent[],
   sessions: Map<string, ReportSession>,
   samples: FeedSample[],
-  now: number
+  now: number,
+  requestSamples: RequestSample[] = []
 ): PlaybackReport[] {
   return buildPlaybacks(events, sessions, now)
     .map(({ p, endedAt, ending }) => {
@@ -432,6 +495,7 @@ export function streamReports(
         ending,
         watchedMs,
         stalls: p.stalls,
+        blips: p.blips,
         stallMs,
         longestStallMs: p.stalls.reduce((n, s) => Math.max(n, s.ms ?? 0), 0),
         rebufferPct: watchedMs > 0 ? Math.min(100, (stallMs / watchedMs) * 100) : 0,
@@ -440,6 +504,7 @@ export function streamReports(
         endedAfterStallMs,
         feed,
         feedMarks,
+        requests: requestsFor(sessions.get(p.sessionId)?.userName ?? p.userName, p.media, p.startedAt, endedAt, requestSamples),
       };
       return { ...base, ...gradePlayback(base) };
     })
