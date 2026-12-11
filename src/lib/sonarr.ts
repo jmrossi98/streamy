@@ -460,6 +460,21 @@ function seriesList(): Promise<SeriesSummary[]> {
   });
 }
 
+/**
+ * Series someone follows ("download new episodes as they air": newest season
+ * monitored, see newEpisodeRules.ts isFollowing), from the same cached list.
+ * Their aired-but-unposted episodes wait for a release instead of being given
+ * up on (searchGiveUpRules.ts giveUpAction). Empty if Sonarr cannot be read.
+ */
+export async function followedSeriesIds(): Promise<Set<number>> {
+  try {
+    const list = (await seriesList()) as (SeriesSummary & { monitored?: boolean; seasons?: { seasonNumber: number; monitored: boolean }[] })[];
+    return new Set(list.filter((s) => s.seasons && isFollowing({ monitored: !!s.monitored, seasons: s.seasons })).map((s) => s.id));
+  } catch {
+    return new Set();
+  }
+}
+
 /** Series id -> title, from the same list; an empty map if Sonarr cannot be read. */
 async function seriesTitles(): Promise<Map<number, string>> {
   try {

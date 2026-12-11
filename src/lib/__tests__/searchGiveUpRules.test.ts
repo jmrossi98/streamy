@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import {
   GIVE_UP_AFTER_MS,
   GIVE_UP_MIN_SEARCHES,
+  giveUpAction,
   giveUpNotice,
   giveUpReason,
   retryTargets,
@@ -80,5 +81,28 @@ describe("retryTargets", () => {
       { mediaType: "show", externalId: 9, episodeId: 90, gaveUp: true },
     ]);
     expect([...t.episodes]).toEqual([[9, [90]]]);
+  });
+});
+
+describe("giveUpAction", () => {
+  // The Rotten Files, 2026-12-10: weekly episodes posted days to weeks late.
+  const hopeless = { firstSearchedAt: new Date(NOW - GIVE_UP_AFTER_MS - 3600_000), lastSearchedAt: new Date(NOW), searches: GIVE_UP_MIN_SEARCHES + 2, gaveUpAt: null };
+  const aired = { releasedAt: new Date(NOW - 30 * 24 * 3600_000) };
+
+  it("waits for a release on a followed show instead of giving up", () => {
+    expect(giveUpAction(hopeless, aired, true, NOW)).toBe("wait");
+  });
+
+  it("still gives up on a one-off request", () => {
+    expect(giveUpAction(hopeless, aired, false, NOW)).toBe("give-up");
+  });
+
+  it("keeps searching until the give-up point either way", () => {
+    expect(giveUpAction({ ...hopeless, searches: 1 }, aired, true, NOW)).toBe("keep");
+    expect(giveUpAction(null, aired, true, NOW)).toBe("keep");
+  });
+
+  it("leaves one already waiting alone", () => {
+    expect(giveUpAction({ ...hopeless, waitingSince: new Date(NOW - 3600_000) }, aired, true, NOW)).toBe("keep");
   });
 });

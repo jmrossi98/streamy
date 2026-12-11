@@ -21,6 +21,8 @@ export type SearchLedgerEntry = {
   lastSearchedAt: Date;
   searches: number;
   gaveUpAt: Date | null;
+  /** Set when an episode of a followed show went to waiting instead (giveUpAction). */
+  waitingSince?: Date | null;
 };
 
 export type ReleaseInfo = {
@@ -57,6 +59,35 @@ export function shouldGiveUp(
   if (release.releasedAt && now - release.releasedAt.getTime() < RELEASE_GRACE_MS) return false;
   return true;
 }
+
+/**
+ * What to do with a title at this point: keep searching, give it up, or --
+ * for an episode of a show someone follows -- wait for a release.
+ *
+ * Jake, 2026-12-10, after The Rotten Files' episodes 1-9 were given up on and
+ * then posted days late: "is there a way to only start auto downloading new
+ * episodes when we have an available file?" A followed show's episode that has
+ * aired with nothing posted yet is not hopeless, it is early. So at the
+ * give-up point it stays wanted -- Sonarr's RSS sync grabs it the moment a
+ * copy appears -- but the healer stops searching for it, and the panel says
+ * "Waiting for a release" rather than "Queued" or "Gave up". A one-off
+ * request keeps the give-up of 2026-10-16.
+ */
+export type GiveUpAction = "keep" | "give-up" | "wait";
+
+export function giveUpAction(
+  entry: SearchLedgerEntry | null | undefined,
+  release: ReleaseInfo = {},
+  followed = false,
+  now: number = Date.now()
+): GiveUpAction {
+  if (entry?.waitingSince) return "keep";
+  if (!shouldGiveUp(entry, release, now)) return "keep";
+  return followed ? "wait" : "give-up";
+}
+
+/** The line under a waiting row on the downloads panel. */
+export const WAITING_NOTICE = "Waiting for a release: it downloads on its own as soon as one is posted.";
 
 function days(ms: number): string {
   const d = Math.max(1, Math.round(ms / 86_400_000));

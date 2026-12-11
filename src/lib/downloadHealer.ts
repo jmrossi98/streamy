@@ -57,7 +57,7 @@ import {
   recordReplacement,
 } from "./rejectedReleases";
 import { decideHeal, healScope, repeatOffenders, replacementsToday, type Replacement } from "./healLoopRules";
-import { giveUpReason, shouldGiveUp, type SearchLedgerEntry } from "./searchGiveUpRules";
+import { giveUpAction, giveUpReason, shouldGiveUp, type SearchLedgerEntry } from "./searchGiveUpRules";
 
 /**
  * Auto-recovery for downloads that will never finish on their own.
@@ -275,9 +275,16 @@ async function countDropTowardsGiveUp(
     const title = episode?.label ?? entry.title;
     await ledger.recordSearches([{ key, mediaType: "show", externalId: entry.externalId, episodeId: entry.episodeId, label: title }]);
     const tried = (await ledger.searchLedger([key])).get(key);
-    if (!episode || !shouldGiveUp(tried, { releasedAt: episode.airedAt })) return null;
-    await unmonitorSonarrEpisodes([entry.episodeId]);
+    if (!episode) return null;
+    const action = giveUpAction(tried, { releasedAt: episode.airedAt }, (await followedSeries()).has(entry.externalId));
+    if (action === "keep") return null;
     const reason = giveUpReason(tried!);
+    if (action === "wait") {
+      await ledger.markWaiting(key, title, reason);
+      console.log(`[healer] "${title}" waits for a release (followed show): ${reason}`);
+      return null;
+    }
+    await unmonitorSonarrEpisodes([entry.episodeId]);
     await ledger.markGivenUp(key, title, reason);
     console.log(`[healer] gave up on "${title}": ${reason}`);
     return { title, reason };
@@ -613,8 +620,18 @@ type SearchLedger = {
   searchLedger(keys: string[]): Promise<Map<string, SearchLedgerEntry>>;
   recordSearches(items: LedgerItem[]): Promise<void>;
   markGivenUp(key: string, title: string, reason: string): Promise<void>;
+  markWaiting(key: string, title: string, reason: string): Promise<void>;
   resetSearch(key: string): Promise<void>;
 };
+
+/** Followed series (sonarr.ts), loaded at run time like the ledger so the healer's tests need not mock it. */
+async function followedSeries(): Promise<Set<number>> {
+  try {
+    return await (await import("./sonarr")).followedSeriesIds();
+  } catch {
+    return new Set();
+  }
+}
 type IdleWantedEpisode = Awaited<ReturnType<typeof getIdleWantedEpisodes>>[number];
 
 /**
@@ -634,6 +651,7 @@ async function giveUpOnHopeless(
       key: `movie:${m.externalId}`,
       title: m.title,
       release: { released: m.isAvailable ?? true, releasedAt: m.availableSince ?? null },
+      seriesId: null as number | null,
       giveUp: () => setRadarrMovieMonitored(m.externalId, false),
     })),
     ...episodes.map((e) => ({
@@ -641,9 +659,11 @@ async function giveUpOnHopeless(
       key: `episode:${e.episodeId}`,
       title: e.label,
       release: { releasedAt: e.airedAt ?? null },
+      seriesId: e.seriesId as number | null,
       giveUp: () => unmonitorSonarrEpisodes([e.episodeId]),
     })),
   ];
+  const followed = episodes.length ? await followedSeries() : new Set<number>();
   const healed: HealedDownload[] = [];
   const keys = new Set<string>();
   let entries: Map<string, SearchLedgerEntry>;
@@ -664,8 +684,20 @@ async function giveUpOnHopeless(
         console.log(`[healer] "${item.title}" is wanted again after a give-up: starting over`);
         continue;
       }
-      if (!shouldGiveUp(entry, item.release)) continue;
+      // Waiting for a release: wanted, but not searched for (giveUpAction).
+      if (entry.waitingSince) {
+        keys.add(item.idleKey);
+        continue;
+      }
+      const action = giveUpAction(entry, item.release, item.seriesId != null && followed.has(item.seriesId));
+      if (action === "keep") continue;
       const reason = giveUpReason(entry);
+      if (action === "wait") {
+        await ledger.markWaiting(item.key, item.title, reason);
+        console.log(`[healer] "${item.title}" waits for a release (followed show): ${reason}`);
+        keys.add(item.idleKey);
+        continue;
+      }
       await item.giveUp();
       await ledger.markGivenUp(item.key, item.title, reason);
       console.log(`[healer] gave up on "${item.title}": ${reason}`);
