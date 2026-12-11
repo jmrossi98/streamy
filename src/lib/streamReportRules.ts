@@ -124,6 +124,8 @@ export type PlaybackReport = {
    * every ten minutes, and nothing counted them.
    */
   blips: number;
+  /** Video frames the browser decoded and dropped while this played ("frames" events); null before it reported any. */
+  frames: { dropped: number; total: number } | null;
   stallMs: number;
   longestStallMs: number;
   /** Share of the watched time spent stalled, 0-100. */
@@ -165,6 +167,8 @@ type Open = {
   firstPictureMs: number | null;
   stalls: PlaybackMark[];
   blips: number;
+  framesDropped: number;
+  framesTotal: number;
   errors: PlaybackMark[];
   retries: PlaybackMark[];
   lastErrorAt: number | null;
@@ -182,6 +186,8 @@ function open(e: ReportEvent, startKnown: boolean): Open {
     firstPictureMs: null,
     stalls: [],
     blips: 0,
+    framesDropped: 0,
+    framesTotal: 0,
     errors: [],
     retries: [],
     lastErrorAt: null,
@@ -203,6 +209,12 @@ function apply(p: Open, e: ReportEvent): void {
   } else if (e.kind === "error") {
     p.errors.push({ at: e.at, kind: "error", ms: null, detail: e.detail });
     p.lastErrorAt = e.at;
+  } else if (e.kind === "frames") {
+    const m = /^(\d+)\/(\d+)$/.exec(e.detail ?? "");
+    if (m) {
+      p.framesDropped += Number(m[1]);
+      p.framesTotal += Number(m[2]);
+    }
   } else if (e.kind === "retry") {
     p.retries.push({ at: e.at, kind: "retry", ms: null, detail: e.detail });
   } else if (e.kind === "stop" && e.detail == null && p.pictureAt == null) {
@@ -355,6 +367,10 @@ const secs = (ms: number) => (ms < 10_000 ? `${(ms / 1000).toFixed(1)} s` : `${M
 /** One minute of proxy request counts (StreamRequestSample). */
 export type RequestSample = { at: number; userName: string; kind: string; requests: number; cancelled: number };
 
+/** Dropped frames: graded once this many have been counted, minor at this share, rough at that. */
+export const MIN_FRAMES_GRADED = 1000;
+export const NOTABLE_DROPPED_PCT = 2;
+export const ROUGH_DROPPED_PCT = 5;
 /** A freeze shorter than this is noise (the player's own 0-30 ms waits). */
 export const MIN_BLIP_MS = 100;
 /** Short freezes per ten minutes watched worth a mention, and that make a playback rough. Ale's Drag Race S8 ran 3.6-7.3. */
@@ -435,6 +451,13 @@ export function gradePlayback(r: Omit<PlaybackReport, "grade" | "problems">): { 
     worse("minor");
     problems.push(`Slow start: ${secs(r.firstPictureMs)} to the first picture`);
   }
+  if (r.frames && r.frames.total >= MIN_FRAMES_GRADED) {
+    const share = (r.frames.dropped / r.frames.total) * 100;
+    if (share >= NOTABLE_DROPPED_PCT) {
+      worse(share >= ROUGH_DROPPED_PCT ? "rough" : "minor");
+      problems.push(`Dropped ${share.toFixed(1)}% of video frames (a stuttering picture, not a stall)`);
+    }
+  }
   // Abandoned requests are shown, not graded: Safari cancels dozens a minute
   // even on a file that plays fine (2026-12-08, after the Drag Race fix).
   const tenMinutes = r.watchedMs / 600_000;
@@ -496,6 +519,7 @@ export function streamReports(
         watchedMs,
         stalls: p.stalls,
         blips: p.blips,
+        frames: p.framesTotal > 0 ? { dropped: p.framesDropped, total: p.framesTotal } : null,
         stallMs,
         longestStallMs: p.stalls.reduce((n, s) => Math.max(n, s.ms ?? 0), 0),
         rebufferPct: watchedMs > 0 ? Math.min(100, (stallMs / watchedMs) * 100) : 0,
