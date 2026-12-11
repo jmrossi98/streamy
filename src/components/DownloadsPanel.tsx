@@ -74,6 +74,8 @@ export type DownloadRow = {
   /** Waiting its turn in the ordered episode-search queue: asked for, not yet
    *  searched. Distinct from `searching`, which means a search is underway. */
   queued?: boolean;
+  /** A followed show's episode with no release posted yet: wanted, downloads on its own when one appears. */
+  waiting?: boolean;
   /** When this row started: queued, requested, grabbed, or landed -- whichever
    *  applies. One field so a single sort covers every kind of row. */
   startedAt?: string | null;
@@ -464,6 +466,8 @@ export function DownloadsPanel({ downloads }: { downloads: DownloadRow[] }) {
                   ? "No release found"
                   : d.unsafe
                     ? "Unsafe release"
+                    : d.waiting
+                      ? "Waiting for release"
                     : d.queued
                       ? "Queued"
                       : d.searching

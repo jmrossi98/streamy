@@ -1142,6 +1142,10 @@ model WantedSearch {
   lastSearchedAt  DateTime  @default(now())
   searches        Int       @default(0)
   gaveUpAt        DateTime?
+  /// An episode of a followed show that had no release by the give-up point:
+  /// kept wanted (Sonarr grabs it from RSS when it is posted) but no longer
+  /// searched for, and listed as "Waiting for a release" (2026-12-10).
+  waitingSince    DateTime?
 
   @@index([gaveUpAt])
 }

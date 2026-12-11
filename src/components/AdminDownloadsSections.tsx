@@ -33,7 +33,8 @@ import { withTorrentTransfer } from "@/lib/torrentStatusRules";
 import { foldPacks } from "@/lib/downloadGroupRules";
 import { showBatchProgress } from "@/lib/downloadBatches";
 import { episodeLabel, placeFromLabel } from "@/lib/wantedEpisodeRules";
-import { recentGiveUps } from "@/lib/wantedSearches";
+import { recentGiveUps, waitingEpisodeIds } from "@/lib/wantedSearches";
+import { WAITING_NOTICE } from "@/lib/searchGiveUpRules";
 import { giveUpNotice } from "@/lib/searchGiveUpRules";
 import { getManualSeasonPacks, getTorrentTransfers, type ManualSeasonPack } from "@/lib/qbittorrent";
 import { describePack, packFileEpisode } from "@/lib/manualPackRules";
@@ -376,6 +377,8 @@ export async function AdminDownloadsSections() {
   // queue or Sonarr's own queue had got: a whole series asked for and one
   // season listed -- see wantedEpisodeRules.ts.
   const listedEpisodes = new Set(downloads.map((d) => d.episodeId).filter((id) => id != null));
+  // Followed shows' episodes with nothing posted yet: wanted, not searched (searchGiveUpRules.ts giveUpAction).
+  const waiting = await timed("waiting", withDeadline(waitingEpisodeIds(), new Set<number>(), PANEL_DEADLINE_MS));
   const showsWithWanted = new Set<number>();
   const wantedRows: DownloadRow[] = [];
   for (const seriesId of new Set(activeShowIds)) {
@@ -392,7 +395,9 @@ export async function AdminDownloadsSections() {
         progress: null,
         mediaType: "show" as const,
         completed: false,
-        queued: true,
+        queued: !waiting.has(e.episodeId),
+        waiting: waiting.has(e.episodeId),
+        notice: waiting.has(e.episodeId) ? WAITING_NOTICE : null,
         startedAt: requestedAt.get(`show:${seriesId}`) ?? null,
       });
     }

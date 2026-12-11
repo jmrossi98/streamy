@@ -29,7 +29,7 @@ export async function searchLedger(keys: string[]): Promise<Map<string, SearchLe
   if (keys.length === 0) return new Map();
   const rows = await prisma.wantedSearch.findMany({
     where: { key: { in: keys } },
-    select: { key: true, firstSearchedAt: true, lastSearchedAt: true, searches: true, gaveUpAt: true },
+    select: { key: true, firstSearchedAt: true, lastSearchedAt: true, searches: true, gaveUpAt: true, waitingSince: true },
   });
   return new Map(rows.map((r) => [r.key, r]));
 }
@@ -50,6 +50,18 @@ export async function recordSearches(items: LedgerItem[]): Promise<void> {
 export async function markGivenUp(key: string, title: string, reason: string): Promise<void> {
   await prisma.wantedSearch.update({ where: { key }, data: { gaveUpAt: new Date() } });
   await logAudit("healer", "downloads.give-up", title, reason);
+}
+
+/** An episode of a followed show goes to waiting for a release (giveUpAction "wait"). */
+export async function markWaiting(key: string, title: string, reason: string): Promise<void> {
+  await prisma.wantedSearch.update({ where: { key }, data: { waitingSince: new Date() } });
+  await logAudit("healer", "downloads.waiting", title, reason);
+}
+
+/** Sonarr episode ids waiting for a release, for the downloads panel. */
+export async function waitingEpisodeIds(): Promise<Set<number>> {
+  const rows = await prisma.wantedSearch.findMany({ where: { waitingSince: { not: null }, episodeId: { not: null } }, select: { episodeId: true } });
+  return new Set(rows.map((r) => r.episodeId!));
 }
 
 /** Forgets the entry: the title was asked for again and starts from zero. */
