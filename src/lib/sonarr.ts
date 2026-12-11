@@ -2711,6 +2711,11 @@ export async function manageSonarrEpisodes(
  * The same, by Sonarr's own series id -- what the admin downloads panel has
  * in hand. A whole season when `episodeNumber` is null.
  */
+/** A Sonarr call that failed because the thing is already gone (sonarrFetch's "Sonarr API error: 404"). */
+export function isSonarrNotFound(err: unknown): boolean {
+  return err instanceof Error && /^Sonarr API error: 404\b/.test(err.message);
+}
+
 export async function removeSonarrEpisodes(
   seriesId: number,
   seasonNumber: number,
@@ -2782,23 +2787,36 @@ export async function removeSonarrEpisodes(
       const queue = await sonarrFetch<{ records: { id: number; episodeId?: number; downloadId?: string }[] }>(
         `/api/v3/queue?pageSize=${QUEUE_PAGE_SIZE}`
       );
+      // A season pack is one download listed once per episode: removing the
+      // first record takes the download and every sibling record with it,
+      // and the next DELETE answers 404. That 404 used to abort the whole
+      // cancel and report it failed (All Stars S2, 2026-12-10), though the
+      // season was already unwanted -- so Ale asked for it again.
+      const removed = new Set<string>();
       for (const record of queue.records) {
-        if (record.episodeId != null && targetIds.has(record.episodeId)) {
-          // A private tracker's torrent that still owes seeding stays in the client.
-          const removal = await clientRemoval(record.downloadId);
+        if (record.episodeId == null || !targetIds.has(record.episodeId)) continue;
+        if (record.downloadId && removed.has(record.downloadId)) continue;
+        // A private tracker's torrent that still owes seeding stays in the client.
+        const removal = await clientRemoval(record.downloadId);
+        try {
           await sonarrFetch(`/api/v3/queue/${record.id}?removeFromClient=${removal.removeFromClient}&blocklist=false`, {
             method: "DELETE",
           });
-          await removal.after();
+        } catch (err) {
+          if (!isSonarrNotFound(err)) throw err;
         }
+        if (record.downloadId) removed.add(record.downloadId);
+        await removal.after();
       }
     };
     await dropQueued();
 
-    // Remove any already-imported files.
+    // Remove any already-imported files (one file can hold several episodes: gone already is fine).
     for (const ep of targets) {
       if (ep.episodeFileId) {
-        await sonarrFetch(`/api/v3/episodefile/${ep.episodeFileId}`, { method: "DELETE" });
+        await sonarrFetch(`/api/v3/episodefile/${ep.episodeFileId}`, { method: "DELETE" }).catch((err) => {
+          if (!isSonarrNotFound(err)) throw err;
+        });
       }
     }
 

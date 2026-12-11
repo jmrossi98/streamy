@@ -15,6 +15,30 @@ import { findJellyfinEpisodeItemId, findJellyfinMovieItemId } from "./jellyfin";
 import { cachedItemId, forgetItemId } from "./jellyfinItemIdCache";
 import { findJellyfinRecordingItemId, getSportarrEvent } from "./sportarr";
 
+/**
+ * How long a stream request waits for an item Jellyfin doesn't list yet.
+ * Sonarr marks an episode downloaded the moment it imports, and the show page
+ * offers Play then; Jellyfin's scan of the new file follows seconds later.
+ * 2026-12-10: Ale pressed Play on All Stars S2E1 within a minute of its
+ * import, twice, and got "media error 4" both times from an instant 404.
+ */
+export const WAIT_FOR_ITEM_MS = 15_000;
+const WAIT_STEP_MS = 2_500;
+
+/** The lookup, retried until it finds something or the wait runs out. */
+export async function untilFound(
+  lookup: () => Promise<string | null>,
+  waitMs: number = WAIT_FOR_ITEM_MS,
+  sleep: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms))
+): Promise<string | null> {
+  const deadline = Date.now() + waitMs;
+  for (;;) {
+    const id = await lookup();
+    if (id || Date.now() + WAIT_STEP_MS > deadline) return id;
+    await sleep(WAIT_STEP_MS);
+  }
+}
+
 const episodeKey = (showId: string, season: number, episode: number) => `ep:${showId}:${season}:${episode}`;
 const movieKey = (tmdbId: string) => `movie:${tmdbId}`;
 const recordingKey = (eventId: number) => `recording:${eventId}`;
@@ -33,11 +57,11 @@ export function checkedRecordingStream(res: Response, eventId: number): Response
 }
 
 export function streamEpisodeItemId(showId: string, season: number, episode: number): Promise<string | null> {
-  return cachedItemId(episodeKey(showId, season, episode), () => findJellyfinEpisodeItemId(showId, season, episode));
+  return untilFound(() => cachedItemId(episodeKey(showId, season, episode), () => findJellyfinEpisodeItemId(showId, season, episode)));
 }
 
 export function streamMovieItemId(tmdbId: string): Promise<string | null> {
-  return cachedItemId(movieKey(tmdbId), () => findJellyfinMovieItemId(tmdbId));
+  return untilFound(() => cachedItemId(movieKey(tmdbId), () => findJellyfinMovieItemId(tmdbId)));
 }
 
 /** Passes the response through, forgetting the item if Jellyfin would not serve it. */
