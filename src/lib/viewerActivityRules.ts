@@ -7,7 +7,12 @@
  * panel answers: is this person's playback running smoothly?
  */
 
-export const PLAYBACK_EVENT_KINDS = ["start", "playing", "stall", "error", "retry", "stop"] as const;
+/**
+ * "frames" (2026-12-11): dropped/total video frames since the last report, in
+ * `detail` as "12/9000" -- choppy picture with no stall, which nothing else
+ * here can see (usePlaybackTelemetry.ts).
+ */
+export const PLAYBACK_EVENT_KINDS = ["start", "playing", "stall", "error", "retry", "stop", "frames"] as const;
 export type PlaybackEventKind = (typeof PLAYBACK_EVENT_KINDS)[number];
 
 export type PlaybackKind = "live" | "movie" | "episode" | "recording";

@@ -9,6 +9,9 @@ export function playbackMedia(kind: PlaybackKind, title: string): string {
   return `${kind === "live" ? "Live: " : ""}${title}`;
 }
 
+/** How often the frame counters are reported while playing. */
+const FRAME_SAMPLE_MS = 5 * 60_000;
+
 /**
  * Reports how a player is doing to the admin Viewers panel: when it started,
  * how long until the first picture, every stall and how long it lasted, any
@@ -41,6 +44,30 @@ export function usePlaybackTelemetry(
     let played = false;
     let stallAt: number | null = null;
     let stallFrom = 0;
+    // The browser's own count of frames it decoded and of those it skipped
+    // because it could not show them in time: choppy picture that never
+    // stops to buffer, so no stall says so. Ale, 2026-12-11: "her streams
+    // have still been choppy" with not one stall on record. Reported as
+    // deltas; a new source starts the counters over, which a negative delta
+    // shows.
+    let seenDropped = 0;
+    let seenTotal = 0;
+    const reportFrames = () => {
+      const q = typeof v.getVideoPlaybackQuality === "function" ? v.getVideoPlaybackQuality() : null;
+      if (!q || !played) return;
+      const dropped = q.droppedVideoFrames - seenDropped;
+      const total = q.totalVideoFrames - seenTotal;
+      if (dropped < 0 || total < 0) {
+        seenDropped = q.droppedVideoFrames;
+        seenTotal = q.totalVideoFrames;
+        return;
+      }
+      if (total < 30) return;
+      seenDropped = q.droppedVideoFrames;
+      seenTotal = q.totalVideoFrames;
+      queuePlaybackEvent("frames", media, `${dropped}/${total}`, dropped);
+    };
+    const frameTimer = setInterval(reportFrames, FRAME_SAMPLE_MS);
     const begin = () => {
       if (startedAt) return;
       startedAt = Date.now();
@@ -96,7 +123,9 @@ export function usePlaybackTelemetry(
       v.removeEventListener("timeupdate", onTimeUpdate);
       v.removeEventListener("pause", onPause);
       v.removeEventListener("error", onError);
+      clearInterval(frameTimer);
       if (!startedAt) return;
+      reportFrames();
       if (stallAt != null) queuePlaybackEvent("stall", media, "still stalled when stopped", Date.now() - stallAt);
       // Moved on by the page (notePreempted) is a switch; any other stop
       // before the picture may be a channel that wouldn't start. The note is

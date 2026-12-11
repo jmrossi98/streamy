@@ -212,3 +212,26 @@ describe("short freezes and abandoned requests", () => {
     expect(streamReports(drag([]), sessions, [], NOW)[0].requests).toBeNull();
   });
 });
+
+describe("dropped frames", () => {
+  const play = (frames: string[]) => [
+    ev("20:00:00", "start", "RuPaul's Drag Race All Stars S2E4"),
+    ev("20:00:02", "playing", "RuPaul's Drag Race All Stars S2E4", 2000),
+    ...frames.map((f, i) => ev(`20:${String(5 * (i + 1)).padStart(2, "0")}:00`, "frames", "RuPaul's Drag Race All Stars S2E4", Number(f.split("/")[0]), f)),
+    ev("20:45:00", "stop", "RuPaul's Drag Race All Stars S2E4", 2_700_000),
+  ];
+
+  it("adds up the player's frame reports and flags a stuttering picture with no stall", () => {
+    const [r] = streamReports(play(["400/9000", "500/9000", "50/9000"]), sessions, [], NOW);
+    expect(r.frames).toEqual({ dropped: 950, total: 27000 });
+    expect(r.stalls).toEqual([]);
+    expect(r.grade).toBe("minor");
+    expect(r.problems[0]).toBe("Dropped 3.5% of video frames (a stuttering picture, not a stall)");
+  });
+
+  it("leaves a clean picture and a short sample alone", () => {
+    expect(streamReports(play(["10/9000"]), sessions, [], NOW)[0].grade).toBe("smooth");
+    expect(streamReports(play(["100/300"]), sessions, [], NOW)[0].grade).toBe("smooth");
+    expect(streamReports(play([]), sessions, [], NOW)[0].frames).toBeNull();
+  });
+});

@@ -2920,7 +2920,11 @@ export async function getSonarrSeriesPlaces(
   if (!isSonarrConfigured()) return out;
   const active = new Set(activeIds);
   const byId = new Map((await seriesList().catch(() => [] as SeriesSummary[])).map((s) => [s.id, s]));
-  await inBatches([...new Set(seriesIds)], EPISODE_LIST_BATCH, async (id) => {
+  // Only Sonarr's own ids: the panel lists shows Sonarr can't hold under the
+  // negated TMDB id (unlistedDownloadRows.ts), and asking Sonarr for one 404'd
+  // on every render -- 595 errors in two days (2026-12-11).
+  const sonarrIds = [...new Set(seriesIds)].filter((id) => id > 0);
+  await inBatches(sonarrIds, EPISODE_LIST_BATCH, async (id) => {
     try {
       const summary = byId.get(id);
       if (summary) {
