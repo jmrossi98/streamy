@@ -1,5 +1,6 @@
 import { scrollListClass } from "@/components/ui";
 import type { VisitorSummary } from "@/lib/siteVisits";
+import { visitPageUrl } from "@/lib/visitPageUrl";
 
 function Stat({ label, value }: { label: string; value: number }) {
   return (
@@ -192,7 +193,18 @@ export function VisitorsPanel({ summary }: { summary: VisitorSummary }) {
                       className={`${v.kind === "jellyfin-play" ? "max-w-[20rem]" : "max-w-[12rem]"} truncate px-3 py-2 text-white/80`}
                       title={v.path}
                     >
-                      {v.path}
+                      {visitPageUrl(v) ? (
+                        <a
+                          href={visitPageUrl(v)!}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="underline decoration-white/20 underline-offset-4 hover:text-white hover:decoration-white/60"
+                        >
+                          {v.pageTitle ?? v.path}
+                        </a>
+                      ) : (
+                        v.path
+                      )}
                     </td>
                     <td className="max-w-[10rem] truncate px-3 py-2 text-white/60">
                       {v.location ?? <span className="text-white/25">-</span>}

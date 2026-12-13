@@ -25,6 +25,8 @@ vi.mock("../db", () => ({
     assistantUsage: { findMany: assistantFindMany, count: assistantCount },
   },
 }));
+// Names for Streamy pages come from TMDB and Jellyfin; none are needed here.
+vi.mock("../visitPageTitles", () => ({ visitPageTitles: vi.fn(async () => new Map()) }));
 vi.mock("../geoip", () => ({
   locateMany: vi.fn(async () => new Map()),
   networkOfMany: vi.fn(async () => new Map()),
