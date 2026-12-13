@@ -8,6 +8,7 @@
  */
 
 import { prisma } from "./db";
+import { visitPageTitles } from "./visitPageTitles";
 import { locateMany, networkOfMany } from "./geoip";
 import { classifyTraffic, type TrafficVerdict } from "./trafficClass";
 import { getJellyfinPlays } from "./jellyfinPlayback";
@@ -117,6 +118,12 @@ export type VisitorSummary = {
     ip: string;
     /** "City, Country" from GeoLite2, or null when it can't be placed. */
     location: string | null;
+    /**
+     * What a Streamy page is about, by name ("Invader ZIM S2E9", "Live: ESPN"),
+     * for the Page column; absent when the path is not a title's page or the
+     * name was not ready in time.
+     */
+    pageTitle?: string;
     /** The device, for something watched on Jellyfin. */
     referrer: string | null;
     /** Sign-in rows only (either kind): whether the attempt succeeded. */
@@ -259,9 +266,10 @@ export async function getVisitorSummary(site: KnownSite = "portfolio"): Promise<
     .sort((a, b) => b._at.getTime() - a._at.getTime())
     .slice(0, LOG_CAP);
 
-  const [located, networks] = await Promise.all([
+  const [located, networks, titles] = await Promise.all([
     locateMany(rows.map((r) => r._locateIp ?? r.ip)),
     networkOfMany(rows.map((r) => r.ip).filter(Boolean)),
+    visitPageTitles(rows),
   ]);
   const locationOf = (ip: string): string | null => {
     const loc = located.get(ip);
@@ -285,6 +293,7 @@ export async function getVisitorSummary(site: KnownSite = "portfolio"): Promise<
         ...r,
         location: locationOf(_locateIp ?? r.ip),
         network: net?.org ?? null,
+        ...(r.kind === "visit" && titles.has(r.path) ? { pageTitle: titles.get(r.path) } : {}),
         // Tagged, never filtered: every visit stays in the log.
         ...(r.kind === "visit"
           ? { traffic: classifyTraffic({ userAgent: r.userAgent ?? null, asn: net?.asn ?? null, org: net?.org }) }
