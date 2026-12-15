@@ -157,6 +157,48 @@ export function requestJellyfinPathScan(path: string): void {
   }).catch((err) => console.error(`[jellyfin] scan of ${path} failed:`, err));
 }
 
+/** Libraries that can hold shows: TV, mixed, and untyped ones. */
+const SHOW_LIBRARY_TYPES = new Set(["tvshows", "mixed", ""]);
+
+/** The ids of the libraries series are listed from. */
+export function showLibraryIds(folders: { ItemId?: string; CollectionType?: string }[]): string[] {
+  return folders
+    .filter((f) => f.ItemId && SHOW_LIBRARY_TYPES.has((f.CollectionType ?? "").toLowerCase()))
+    .map((f) => f.ItemId!);
+}
+
+/** Several listings as one, each item once, in the order first seen. */
+export function uniqueItems<T extends { Id: string }>(lists: T[][]): T[] {
+  const seen = new Set<string>();
+  return lists.flat().filter((i) => !seen.has(i.Id) && (seen.add(i.Id), true));
+}
+
+/**
+ * Every series Jellyfin holds, asked of each show library in turn.
+ *
+ * The library-wide listing (no ParentId, no user) can leave a show out. On
+ * 2026-12-15 it left out 90 Day: Florida, filed that morning, while a query
+ * scoped to its library and a user's own view both listed it, and refreshing
+ * the show and the TV folder didn't bring it back. Without the show, Streamy
+ * thought the episode wasn't in Jellyfin: its page sat at "100%" with no Play
+ * button. The library-wide listing is still the answer when the libraries
+ * can't be read.
+ */
+async function listJellyfinSeries<T extends JellyfinItem>(fields: string): Promise<T[]> {
+  const libraries = await cached("jellyfin-show-libraries", 10 * 60_000, async () =>
+    showLibraryIds(await jellyfinFetch<{ ItemId?: string; CollectionType?: string }[]>("/Library/VirtualFolders"))
+  ).catch((): string[] => []);
+  const scopes = libraries.length > 0 ? libraries.map((id) => `ParentId=${id}&`) : [""];
+  const lists = await Promise.all(
+    scopes.map((scope) =>
+      jellyfinFetch<{ Items: T[] }>(`/Items?${scope}IncludeItemTypes=Series&Recursive=true&fields=${fields}`).then(
+        (r) => r.Items
+      )
+    )
+  );
+  return uniqueItems(lists);
+}
+
 /**
  * Has Jellyfin look through one show's folder now -- the "scan for new and
  * updated files" refresh of its own UI, not a metadata refresh.
@@ -171,10 +213,8 @@ export function requestJellyfinPathScan(path: string): void {
 export async function refreshJellyfinShowNow(ids: { tmdbId?: string | null; tvdbId?: string | null }): Promise<boolean> {
   if (!isJellyfinConfigured() || (!ids.tmdbId && !ids.tvdbId)) return false;
   try {
-    const result = await jellyfinFetch<{ Items: JellyfinItem[] }>(
-      `/Items?IncludeItemTypes=Series&Recursive=true&fields=ProviderIds`
-    );
-    const series = result.Items.find(
+    const all = await listJellyfinSeries("ProviderIds");
+    const series = all.find(
       (i) => (ids.tmdbId && matchesTmdbId(i, ids.tmdbId)) || (ids.tvdbId && (i.ProviderIds?.Tvdb ?? i.ProviderIds?.tvdb) === ids.tvdbId)
     );
     if (!series) return false;
@@ -221,10 +261,8 @@ export async function findJellyfinMovieItemId(tmdbId: string): Promise<string | 
 }
 
 async function findJellyfinSeriesId(showTmdbId: string): Promise<string | null> {
-  const result = await jellyfinFetch<{ Items: JellyfinItem[] }>(
-    `/Items?IncludeItemTypes=Series&Recursive=true&fields=ProviderIds`
-  );
-  return result.Items.find((i) => matchesTmdbId(i, showTmdbId))?.Id ?? null;
+  const all = await listJellyfinSeries("ProviderIds");
+  return all.find((i) => matchesTmdbId(i, showTmdbId))?.Id ?? null;
 }
 
 /** Exactly this season and episode; an item missing either number is not it. */
@@ -326,10 +364,10 @@ export async function getJellyfinSeasonEpisodesOnDisk(showTmdbId: string, season
 export async function getJellyfinUnlistedShows(): Promise<{ tmdbId: string; addedAt: string | null }[]> {
   if (!isJellyfinConfigured()) return [];
   try {
-    const result = await jellyfinFetch<{ Items: (JellyfinItem & { Path?: string; DateCreated?: string })[] }>(
-      `/Items?IncludeItemTypes=Series&Recursive=true&fields=ProviderIds,Path,DateCreated`
+    const all = await listJellyfinSeries<JellyfinItem & { Path?: string; DateCreated?: string }>(
+      "ProviderIds,Path,DateCreated"
     );
-    return result.Items.flatMap((i) => {
+    return all.flatMap((i) => {
       const m = /\[tmdbid-(\d+)\]/.exec(i.Path ?? "");
       return m ? [{ tmdbId: m[1], addedAt: i.DateCreated ?? null }] : [];
     });
