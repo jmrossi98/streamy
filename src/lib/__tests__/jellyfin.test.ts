@@ -1,5 +1,13 @@
 import { describe, it, expect } from "vitest";
-import { matchesEpisode, matchesTmdbId, isPlayable, seasonEpisodesOnDisk, type JellyfinItem } from "../jellyfin";
+import {
+  matchesEpisode,
+  matchesTmdbId,
+  isPlayable,
+  seasonEpisodesOnDisk,
+  showLibraryIds,
+  uniqueItems,
+  type JellyfinItem,
+} from "../jellyfin";
 
 // Regression: Jellyfin's AnyProviderIdEquals filter is silently ignored on
 // this server version -- it returned the whole library regardless of the id
@@ -98,5 +106,33 @@ describe("seasonEpisodesOnDisk", () => {
 
   it("ignores items with no episode number and counts a doubled file once", () => {
     expect(seasonEpisodesOnDisk([ep(1, undefined), ep(1, 4), ep(1, 4)], 1)).toEqual([4]);
+  });
+});
+
+// Regression, 2026-12-15: Jellyfin's library-wide series listing left out
+// 90 Day: Florida while a listing scoped to its library had it, so series are
+// now listed library by library.
+describe("showLibraryIds", () => {
+  it("keeps TV, mixed and untyped libraries and drops movie ones", () => {
+    expect(
+      showLibraryIds([
+        { ItemId: "sports" },
+        { ItemId: "movies", CollectionType: "movies" },
+        { ItemId: "shows", CollectionType: "tvshows" },
+        { ItemId: "mix", CollectionType: "mixed" },
+      ])
+    ).toEqual(["sports", "shows", "mix"]);
+  });
+
+  it("skips a library with no id", () => {
+    expect(showLibraryIds([{ CollectionType: "tvshows" }])).toEqual([]);
+  });
+});
+
+describe("uniqueItems", () => {
+  it("joins the libraries' listings, each series once", () => {
+    const a = { Id: "a" };
+    const b = { Id: "b" };
+    expect(uniqueItems([[a, b], [{ Id: "b" }, { Id: "c" }], []]).map((i) => i.Id)).toEqual(["a", "b", "c"]);
   });
 });
