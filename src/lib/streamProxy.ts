@@ -195,7 +195,8 @@ export async function proxyJellyfinHlsResource(
           // with PlaySessionId null: nothing could keep them alive or stop them.
           incoming.searchParams.get("session") || incoming.searchParams.get("playSessionId") || undefined,
           mediaSourceId,
-          audioStreamIndex
+          audioStreamIndex,
+          live
         )
       : jellyfinHlsResourceUrl(itemId, jellyfinPath, forwardedParams);
   const range = request.headers.get("range");

@@ -182,6 +182,27 @@ describe("exitNodeVerdict", () => {
   });
 });
 
+describe("gpuDriverVerdict", () => {
+  const now = new Date("2026-12-20T05:00:00Z");
+  const at = "2026-12-20T04:59:00Z";
+  it("fails with box-vitals' reason when the driver and module disagree", async () => {
+    const { gpuDriverVerdict } = await import("../healthProbeRules");
+    const r = gpuDriverVerdict(
+      { generatedAt: at, gpuDriver: { ok: false, detail: "driver 580.196.07 installed but 580.178.04 still loaded -- reboot mediabox" } },
+      now
+    );
+    expect(r.status).toBe("fail");
+    expect(r.detail).toMatch(/still loaded.*reboot/);
+  });
+  it("passes a matching driver, skips stale, missing or unreadable reports", async () => {
+    const { gpuDriverVerdict } = await import("../healthProbeRules");
+    expect(gpuDriverVerdict({ generatedAt: at, gpuDriver: { ok: true, detail: "driver 580.196.07" } }, now).status).toBe("pass");
+    expect(gpuDriverVerdict({ generatedAt: "2026-12-20T03:00:00Z", gpuDriver: { ok: false } }, now).status).toBe("skip");
+    expect(gpuDriverVerdict({ generatedAt: at }, now).status).toBe("skip");
+    expect(gpuDriverVerdict(null, now).status).toBe("skip");
+  });
+});
+
 describe("live TV probes", () => {
   it("fails only when every channel is down, warns when some are, skips a yielded scan", async () => {
     const { liveChannelsVerdict } = await import("../healthProbeRules");

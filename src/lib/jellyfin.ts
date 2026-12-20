@@ -474,6 +474,20 @@ export function jellyfinTranscodeStreamUrl(
  * Safari's native HLS decoder.
  */
 /**
+ * The video bitrate a live channel is re-encoded at.
+ *
+ * Live used to share the 8 Mbps VOD cap, which was written for 4K/1080p files.
+ * IPTV feeds arrive far below that: CBS 4 Buffalo on 2026-12-19 was 720p at
+ * ~3.6 Mbps, so every live viewer sent 2.2x the source's bytes up the home
+ * line (the budget all remote viewers share, see streamMeter.ts) for no
+ * visible gain. 6 Mbps still leaves a 1080p feed room; override with
+ * JELLYFIN_LIVE_TRANSCODE_BITRATE.
+ */
+export function liveTranscodeBitrate(): string {
+  return process.env.JELLYFIN_LIVE_TRANSCODE_BITRATE || "6000000";
+}
+
+/**
  * Note there is no start-position parameter. Jellyfin's HLS output is always a
  * complete VOD playlist of the entire title, addressed by segment index --
  * verified directly against the server, where the playlist came back
@@ -488,7 +502,9 @@ export function jellyfinHlsMasterUrl(
   // Which audio track to transcode -- the only way to play a track that is not
   // the file's default (see audioLanguageRules.ts). Jellyfin echoes it into
   // every variant/segment URL it emits, so setting it here covers the session.
-  audioStreamIndex?: number | null
+  audioStreamIndex?: number | null,
+  // Live TV gets its own, lower bitrate cap (liveTranscodeBitrate).
+  live = false
 ): string {
   const params = new URLSearchParams({
     // Required by this server version -- omitting it fails the whole request
@@ -500,7 +516,7 @@ export function jellyfinHlsMasterUrl(
     videoCodec: "h264",
     audioCodec: "aac",
     maxWidth: process.env.JELLYFIN_TRANSCODE_MAX_WIDTH || "1920",
-    videoBitRate: process.env.JELLYFIN_TRANSCODE_BITRATE || "8000000",
+    videoBitRate: live ? liveTranscodeBitrate() : process.env.JELLYFIN_TRANSCODE_BITRATE || "8000000",
     audioBitRate: "192000",
     segmentContainer: "ts",
     api_key: JELLYFIN_API_KEY ?? "",

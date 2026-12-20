@@ -24,6 +24,24 @@ describe("EdgeArrivalTracker", () => {
     expect(t.longestGap(60_000)).toBeCloseTo(1);
   });
 
+  // 2026-12-19 Bills on CBS 4: a 9 s pause, then 4-6 s gaps for over two
+  // minutes, then the next 8-10 s pause. A 2-minute memory had forgotten the
+  // first and sat ~8 s back -- every stall of the game came right there.
+  it("still remembers a long pause from several minutes ago", () => {
+    const t = new EdgeArrivalTracker();
+    t.observe(0, 0);
+    t.observe(9, 9_000);
+    let edge = 9;
+    let now = 9_000;
+    while (now < 9_000 + 5 * 60_000) {
+      now += 5_000;
+      edge += 5;
+      t.observe(edge, now);
+    }
+    expect(t.longestGap(now)).toBeCloseTo(9);
+    expect(cushionForGap(t.longestGap(now))).toBe(11);
+  });
+
   it("forgets gaps older than its memory", () => {
     const t = new EdgeArrivalTracker();
     t.observe(0, 0);
