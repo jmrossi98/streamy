@@ -334,6 +334,37 @@ export function exitNodeVerdict(report: ExitNodeReport | null, now = new Date())
   };
 }
 
+export type BoxVitalsDriverReport = {
+  generatedAt?: string;
+  gpuDriver?: { ok?: boolean; detail?: string } | null;
+};
+
+/** box-vitals publishes every minute; older than this and its GPU line says nothing about now. */
+const GPU_DRIVER_STALE_MINUTES = 30;
+
+/**
+ * Whether mediabox's NVIDIA driver is the one its kernel has loaded.
+ *
+ * On 2026-12-05 an unattended upgrade swapped the driver libraries under a
+ * module that stays loaded until a reboot. Everything already running kept
+ * working, so nothing looked wrong, but any container started afterwards with
+ * the GPU failed to start: the next Jellyfin restart would have taken all
+ * playback down. It sat like that for two weeks. box-vitals.py now reports it,
+ * and this turns it into the failure email.
+ */
+export function gpuDriverVerdict(report: BoxVitalsDriverReport | null, now = new Date()): ProbeResult {
+  const id = "mediabox.gpu_driver";
+  const name = "mediabox GPU driver matches the loaded module";
+  if (report === null) return { id, name, status: "skip", detail: "box-vitals.json unreadable" };
+  const at = report.generatedAt ? Date.parse(report.generatedAt) : NaN;
+  const age = Number.isFinite(at) ? (now.getTime() - at) / 60_000 : Infinity;
+  if (age > GPU_DRIVER_STALE_MINUTES) return { id, name, status: "skip", detail: "box-vitals.json is stale" };
+  const driver = report.gpuDriver;
+  if (!driver) return { id, name, status: "skip", detail: "no GPU driver reported" };
+  if (driver.ok) return { id, name, status: "pass", detail: driver.detail || "driver matches" };
+  return { id, name, status: "fail", detail: driver.detail || "driver and kernel module disagree -- reboot mediabox" };
+}
+
 /** Which indexers an ordinary automatic search asks. Pure, for the search probe. */
 export function pickAutomaticIndexers(
   indexers: { id: number; enable?: boolean; appProfileId?: number }[],

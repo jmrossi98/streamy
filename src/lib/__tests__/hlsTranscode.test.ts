@@ -67,6 +67,14 @@ describe("jellyfinHlsMasterUrl", () => {
   });
 });
 
+describe("transcode bitrate", () => {
+  // 2026-12-19: live used the 8 Mbps VOD cap on a 3.6 Mbps 720p feed.
+  it("caps live below the VOD bitrate", () => {
+    expect(jellyfinHlsMasterUrl("ch1", "s", "src", undefined, true)).toContain("videoBitRate=6000000");
+    expect(jellyfinHlsMasterUrl("item1", "s")).toContain("videoBitRate=8000000");
+  });
+});
+
 describe("proxyJellyfinHlsResource", () => {
   const req = (url: string) => new Request(url);
 

@@ -18,8 +18,17 @@ export const BASE_CUSHION_SECONDS = 4;
 export const MAX_CUSHION_SECONDS = 15;
 /** Kept on top of the longest gap, so a gap of exactly that length still has buffer. */
 const GAP_MARGIN_SECONDS = 2;
-/** Gaps older than this stop counting, so a feed that settles down lets the cushion relax. */
-export const GAP_MEMORY_MS = 120_000;
+/**
+ * Gaps older than this stop counting, so a feed that settles down lets the cushion relax.
+ *
+ * Was 2 minutes. CBS 4 Buffalo (trex) on 2026-12-19 paused 8-10 s about every
+ * 2.3 minutes (52 times in 2 h) between runs of 4-6 s gaps, so the cushion
+ * kept relaxing to ~8 s just before the next long pause: all three stalls of
+ * the game came at exactly that moment. Ten minutes spans several of a
+ * clumpy feed's long pauses, so the cushion holds; a feed that really has
+ * calmed down still relaxes, just later.
+ */
+export const GAP_MEMORY_MS = 600_000;
 
 /** One stretch during which the live edge did not move. */
 export type EdgeGap = { at: number; seconds: number };

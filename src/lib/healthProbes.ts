@@ -22,6 +22,8 @@ import {
   regrabVerdict,
   countGrabEvents,
   exitNodeVerdict,
+  gpuDriverVerdict,
+  type BoxVitalsDriverReport,
   downloadClientsVerdicts,
   type DownloadClientsReport,
   liveChannelsVerdict,
@@ -153,6 +155,13 @@ async function probeExitNodes(): Promise<ProbeResult> {
   const base = process.env.FLASH_LIBRARY_URL?.replace(/\/$/, "");
   if (!base) return { ...exitNodeVerdict(null), detail: "FLASH_LIBRARY_URL not set" };
   return exitNodeVerdict(await getJson<ExitNodeReport>(`${base}/status/exit-nodes.json`));
+}
+
+/** mediabox's NVIDIA driver, as box-vitals.py last found it. */
+async function probeGpuDriver(): Promise<ProbeResult> {
+  const base = process.env.FLASH_LIBRARY_URL?.replace(/\/$/, "");
+  if (!base) return { ...gpuDriverVerdict(null), detail: "FLASH_LIBRARY_URL not set" };
+  return gpuDriverVerdict(await getJson<BoxVitalsDriverReport>(`${base}/status/box-vitals.json`));
 }
 
 /** The forwarded torrent port and usenet logins, as mediabox's own check last found them. */
@@ -327,7 +336,7 @@ export async function runHealthProbes(
 
   // In parallel: these touch different systems and one slow indexer should
   // not delay the freshness read that costs 30ms.
-  const [freshness, stuckImports, regrab, search, batchJobs, exitNodes, liveTv, downloadClients, services] = await Promise.all([
+  const [freshness, stuckImports, regrab, search, batchJobs, exitNodes, liveTv, downloadClients, services, gpuDriver] = await Promise.all([
     probeFreshness(),
     probeStuckImports(),
     probeRegrabLoop(),
@@ -337,9 +346,10 @@ export async function runHealthProbes(
     probeLiveTv(),
     probeDownloadClients(),
     probeServices(),
+    probeGpuDriver(),
   ]);
 
-  const results = [services, ...freshness, stuckImports, regrab, search, ...batchJobs, exitNodes, ...liveTv, ...downloadClients];
+  const results = [services, ...freshness, stuckImports, regrab, search, ...batchJobs, exitNodes, gpuDriver, ...liveTv, ...downloadClients];
   const { success, summary } = summarise(results);
   const detail = results
     .map((r) => `${r.status.toUpperCase().padEnd(4)}  ${r.name}: ${r.detail}`)

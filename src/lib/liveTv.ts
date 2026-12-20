@@ -762,7 +762,7 @@ export async function warmLiveChannel(channelId: string): Promise<boolean> {
   const headers = { "X-Emby-Token": JELLYFIN_API_KEY! };
   let ok = false;
   try {
-    const masterUrl = jellyfinHlsMasterUrl(channelId, handle.playSessionId, handle.mediaSourceId);
+    const masterUrl = jellyfinHlsMasterUrl(channelId, handle.playSessionId, handle.mediaSourceId, undefined, true);
     const master = await fetch(masterUrl, { cache: "no-store", headers, signal: AbortSignal.timeout(LIVE_TV_TIMEOUT_MS) });
     if (!master.ok) return false;
     const variant = (await master.text())
